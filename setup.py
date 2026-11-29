@@ -16,5 +16,5 @@ setup(
             "keycase-agent=keycase_agent.__init__:start_agent"
         ]
     },
-    python_requires=">=3.8",
+    python_requires=">=3.10",
 )

@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/attachments_example.py`: attachments and `@OnStepFailure` with the
   standard library only; runs locally with `python examples/attachments_example.py`.
 
+### Changed
+- Requires Python 3.10 or newer (3.8 and 3.9 are end-of-life and no longer
+  available on current CI runners). Older Pythons stay on 0.1.0b3.
+
 ### Fixed
 - `keycase_agent.__version__` now matches the package version.
 

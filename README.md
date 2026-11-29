@@ -17,7 +17,7 @@ A professional Python SDK for Keycase Agent execution and keyword integration. T
 
 ### Python Version
 
-- **Python 3.8 or higher** is required
+- **Python 3.10 or higher** is required
 
 Check your Python version:
 
