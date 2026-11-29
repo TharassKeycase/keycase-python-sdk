@@ -18,7 +18,13 @@ from .decorators import (
     on_step_failure_hooks,
 )
 from .exceptions import ParameterValidationError
-from .execution_context import clear_context, set_attachment_sink, set_context, set_step
+from .execution_context import (
+    clear_context,
+    get_reported_values,
+    set_attachment_sink,
+    set_context,
+    set_step,
+)
 from .models.execute_plan import (
     Flow,
     FlowConnection,
@@ -33,7 +39,9 @@ from .models.execution_result import (
 )
 from .models.execution_run_mode_types import ExecutionPlanRunMode
 from .models.websocket_event_types import WebSocketEventType
+from .step_values import StepInfo, apply_value_resolvers, to_step_values
 from .utils.event_sender import completed_execution, progress_event
+from .utils.redact import REDACTED, redact_value, redact_values
 
 if TYPE_CHECKING:
     from .attachments import AttachmentUploader, LocalAttachmentStore, UploadQueue
@@ -322,6 +330,11 @@ class ExecutionManager:
         step_outputs: StepOutputs = {}
         # stepOrder -> (status, duration in ms); steps missing here did not run
         outcomes: Dict[int, Tuple[StepStatus, Optional[float]]] = {}
+        # stepOrder -> {"inputs": [...], "outputs": [...]} as reported to the server
+        step_values: Dict[int, Dict[str, List[Dict[str, Any]]]] = {}
+        # (step id, param id) of outputs holding sensitive values; inputs connected to
+        # them are treated as sensitive too
+        sensitive_outputs: Set[Tuple[int, int]] = set()
 
         for step in flow.steps:
             if self.stop_execution.is_set():
@@ -355,6 +368,10 @@ class ExecutionManager:
                 flow_failed = True
                 break
 
+            # Never logged or reported: declared/marked sensitive, plus inputs fed by
+            # a sensitive output of an earlier step (added while building kwargs)
+            sensitive = _sensitive_param_names(func, instance.params)
+
             try:
                 # Strict validation: Check JSON params match keyword definition
                 self._validate_parameters(
@@ -385,9 +402,15 @@ class ExecutionManager:
                         if param_value is None:
                             param_value = param.value
                         else:
+                            source = _connection_source(
+                                flow.connections, step.id, param.id
+                            )
+                            if source in sensitive_outputs:
+                                sensitive.add(param.name)
                             logger.info(
                                 f"Step {instance.keywordName}: Using connected value "
-                                f"for param '{param.name}': {param_value}"
+                                f"for param '{param.name}': "
+                                f"{redact_value(param.name, param_value, sensitive)}"
                             )
 
                         # Validate mandatory parameters
@@ -400,13 +423,30 @@ class ExecutionManager:
                     else:
                         output_params.append(param)
 
+                # Resolve configured values into real ones (generated data, lookups, ...)
+                kwargs = apply_value_resolvers(
+                    kwargs,
+                    StepInfo(
+                        flow_id=flow.id,
+                        flow_name=flow.name,
+                        step_order=step.sequenceOrder,
+                        keyword_name=instance.keywordName,
+                        instance_name=instance.name,
+                    ),
+                )
+                # Recorded before the call, so a failing step still shows its inputs
+                step_values[step.sequenceOrder] = {
+                    "inputs": to_step_values(kwargs.items(), sensitive),
+                    "outputs": [],
+                }
+
                 # Validate function signature before execution
                 sig = inspect.signature(func)
                 func_params = list(sig.parameters.keys())
 
                 logger.info(
                     f"Executing step {instance.keywordName} with parameters: "
-                    f"{kwargs}, expected: {func_params}"
+                    f"{redact_values(kwargs, sensitive)}, expected: {func_params}"
                 )
 
                 # Check if all required function parameters are provided
@@ -440,7 +480,8 @@ class ExecutionManager:
 
                 # Execute the keyword function
                 logger.info(
-                    f"Executing step {instance.keywordName} with kwargs: {kwargs}"
+                    f"Executing step {instance.keywordName} with kwargs: "
+                    f"{redact_values(kwargs, sensitive)}"
                 )
                 result = func(**kwargs)
 
@@ -448,14 +489,29 @@ class ExecutionManager:
 
                 # Store and validate output parameters
                 self._process_output_params(
-                    step, instance, output_params, result, step_outputs
+                    step, instance, output_params, result, step_outputs, sensitive
                 )
+                for p in output_params:
+                    if p.name in sensitive or redact_value(p.name, 1) == REDACTED:
+                        sensitive_outputs.add((step.id, p.id))
                 outcomes[step.sequenceOrder] = (StepStatus.PASSED, _ms_since(started))
+                produced = step_outputs.get(step.id, {})
+                self._record_outputs(
+                    step_values,
+                    step.sequenceOrder,
+                    [
+                        (p.name, produced[p.id])
+                        for p in output_params
+                        if p.id in produced
+                    ],
+                    sensitive,
+                )
 
             except ParameterValidationError as e:
                 # Strict validation failure - parameter mismatch
                 logger.error(f"Parameter validation failed: {e.detailed_message}")
                 outcomes[step.sequenceOrder] = (StepStatus.FAILED, _ms_since(started))
+                self._record_outputs(step_values, step.sequenceOrder, [], set())
                 flow_result.set_failed_on_step_id(step.sequenceOrder)
                 flow_result.set_message(e.detailed_message)
                 flow_result.set_status(StatusEnum.FAILED)
@@ -482,6 +538,13 @@ class ExecutionManager:
                         message=error_msg,
                     )
                 )
+                # Values reported by the keyword or by the failure hooks
+                self._record_outputs(
+                    step_values,
+                    step.sequenceOrder,
+                    [],
+                    sensitive,
+                )
                 break
 
         set_step(None, None)
@@ -491,7 +554,14 @@ class ExecutionManager:
             status, duration_ms = outcomes.get(
                 step.sequenceOrder, (StepStatus.NOT_RUN, None)
             )
-            flow_result.add_step_result(step.sequenceOrder, status, duration_ms)
+            values = step_values.get(step.sequenceOrder, {})
+            flow_result.add_step_result(
+                step.sequenceOrder,
+                status,
+                duration_ms,
+                inputs=values.get("inputs"),
+                outputs=values.get("outputs"),
+            )
 
         if not flow_failed:
             flow_result.set_status(StatusEnum.PASSED)
@@ -503,6 +573,23 @@ class ExecutionManager:
             )
 
         return flow_result
+
+    def _record_outputs(
+        self,
+        step_values: Dict[int, Dict[str, List[Dict[str, Any]]]],
+        step_order: int,
+        returned: List[Tuple[str, Any]],
+        sensitive: Set[str],
+    ) -> None:
+        """Store a step's outputs: declared outputs first, then report_value() values."""
+        entry = step_values.setdefault(step_order, {"inputs": [], "outputs": []})
+        names = {name for name, _ in returned}
+        reported = [r for r in get_reported_values() if r["name"] not in names]
+        reported_sensitive = {r["name"] for r in reported if r.get("sensitive")}
+        entry["outputs"] = to_step_values(
+            returned + [(r["name"], r["value"]) for r in reported],
+            sensitive | reported_sensitive,
+        )
 
     def _start_attachment_queue(
         self, project_id: Union[int, str], run_id: Union[int, str]
@@ -586,6 +673,7 @@ class ExecutionManager:
         output_params: List[Any],
         result: Any,
         step_outputs: StepOutputs,
+        sensitive: Optional[Set[str]] = None,
     ) -> None:
         """Process and store output parameters from a step execution.
 
@@ -624,7 +712,8 @@ class ExecutionManager:
                     step_outputs[step.id][param.id] = result[param.name]
                     logger.info(
                         f"Step {step.id}: Stored output '{param.name}' "
-                        f"(id={param.id}): {result[param.name]}"
+                        f"(id={param.id}): "
+                        f"{redact_value(param.name, result[param.name], sensitive)}"
                     )
                 elif param.isMandatory:
                     logger.warning(
@@ -646,7 +735,8 @@ class ExecutionManager:
                 step_outputs[step.id][output_params[0].id] = result
                 logger.info(
                     f"Step {step.id}: Stored output '{output_params[0].name}' "
-                    f"(id={output_params[0].id}): {result}"
+                    f"(id={output_params[0].id}): "
+                    f"{redact_value(output_params[0].name, result, sensitive)}"
                 )
             else:
                 logger.warning(
@@ -658,7 +748,8 @@ class ExecutionManager:
                         step_outputs[step.id][param.id] = result
                         logger.info(
                             f"Step {step.id}: Stored output '{param.name}' "
-                            f"(id={param.id}): {result}"
+                            f"(id={param.id}): "
+                            f"{redact_value(param.name, result, sensitive)}"
                         )
 
     def _enhance_error_message(self, error_msg: str, func: Callable) -> str:
@@ -736,9 +827,10 @@ class ExecutionManager:
                     and from_param_id in step_outputs[from_step_id]
                 ):
                     value = step_outputs[from_step_id][from_param_id]
+                    # The value is not logged here: the receiving step logs it, masked
                     logger.debug(
                         f"Connection found: Step {from_step_id} param {from_param_id} "
-                        f"-> Step {to_step_id} param {to_param_id}, value: {value}"
+                        f"-> Step {to_step_id} param {to_param_id}"
                     )
                     return value
                 else:
@@ -886,6 +978,27 @@ class ExecutionManager:
                 expected_params=defined_input_names,
                 received_params=json_input_names,
             )
+
+
+def _connection_source(
+    connections: List[FlowConnection], to_step_id: int, to_param_id: int
+) -> Optional[Tuple[int, int]]:
+    """(step id, param id) of the output connected to this input, if any."""
+    for c in connections or []:
+        if c.toStepId == to_step_id and c.toParamId == to_param_id:
+            return (c.fromStepId, c.fromParamId)
+    return None
+
+
+def _sensitive_param_names(func: Callable, plan_params: List[Any]) -> Set[str]:
+    """Parameter names never to report: declared sensitive in the SDK or marked by the server."""
+    declared = {
+        p.name
+        for p in getattr(func, "keyword_params", [])
+        if getattr(p, "sensitive", False)
+    }
+    marked = {p.name for p in plan_params if getattr(p, "sensitive", False)}
+    return declared | marked
 
 
 def _ms_since(started: float) -> float:

@@ -5,6 +5,8 @@ import logging
 import threading
 import time
 
+from .redact import redact
+
 logger = logging.getLogger(__name__)
 
 # Internal queue and control variables
@@ -51,7 +53,7 @@ def flush_events():
             logger.warning("WebSocket not configured, skipping batch send")
             return
         packet = {"events": batch}
-        logger.info(f"Flushing {len(batch)} events as a batch as {packet}")
+        logger.info(f"Flushing {len(batch)} events as a batch as {redact(packet)}")
         _ws.send(json.dumps(packet))
     except Exception as e:
         logger.error(f"Error sending batch: {e}")
@@ -72,7 +74,7 @@ def send_event(event_type, payload, immediate: bool = False):
         if _ws is None:
             logger.warning("WebSocket not configured, skipping immediate send")
             return
-        logger.info(f"Immediate send: {packet}")
+        logger.info(f"Immediate send: {redact(packet)}")
         _ws.send(json.dumps(packet))
     else:
         with queue_lock:

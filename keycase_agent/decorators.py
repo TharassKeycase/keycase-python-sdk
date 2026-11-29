@@ -39,6 +39,7 @@ class ParamDefinition:
     default: Any = None
     description: str = ""
     choices: Optional[List[Any]] = None
+    sensitive: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary representation."""
@@ -57,6 +58,8 @@ class ParamDefinition:
             result["default"] = self.default
         if self.choices is not None:
             result["choices"] = self.choices
+        if self.sensitive:
+            result["sensitive"] = True
         return result
 
 
@@ -96,6 +99,7 @@ def param(
     default: Any = None,
     description: str = "",
     choices: Optional[List[Any]] = None,
+    sensitive: bool = False,
 ) -> Callable:
     """Decorator to define a parameter for a keyword.
 
@@ -110,6 +114,7 @@ def param(
         default: Default value if not provided
         description: Human-readable description
         choices: List of allowed values (optional)
+        sensitive: Never report this parameter's value (passwords, tokens)
 
     Usage:
         @keyword("Add Numbers")
@@ -145,6 +150,7 @@ def param(
         default=default,
         description=description,
         choices=choices,
+        sensitive=sensitive,
     )
 
     def decorator(func: Callable) -> Callable:
@@ -166,6 +172,7 @@ def input_param(
     default: Any = None,
     description: str = "",
     choices: Optional[List[Any]] = None,
+    sensitive: bool = False,
 ) -> Callable:
     """Shorthand decorator for input parameters.
 
@@ -184,6 +191,7 @@ def input_param(
         default=default,
         description=description,
         choices=choices,
+        sensitive=sensitive,
     )
 
 
@@ -191,6 +199,7 @@ def output_param(
     name: str,
     type: Union[ParamType, str, Type] = ParamType.STRING,
     description: str = "",
+    sensitive: bool = False,
 ) -> Callable:
     """Shorthand decorator for output parameters.
 
@@ -208,6 +217,7 @@ def output_param(
         type=type,
         required=False,
         description=description,
+        sensitive=sensitive,
     )
 
 

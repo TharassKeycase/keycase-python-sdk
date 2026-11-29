@@ -48,18 +48,24 @@ class FlowResult:
         self.step_results: List[Dict[str, Any]] = []
 
     def add_step_result(
-        self, step_order: int, status: StepStatus, duration_ms: Optional[float] = None
+        self,
+        step_order: int,
+        status: StepStatus,
+        duration_ms: Optional[float] = None,
+        inputs: Optional[List[Dict[str, Any]]] = None,
+        outputs: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
-        """Record how a step went and how long it took (milliseconds)."""
-        self.step_results.append(
-            {
-                "stepOrder": step_order,
-                "status": status.value,
-                "durationMs": (
-                    round(duration_ms, 1) if duration_ms is not None else None
-                ),
-            }
-        )
+        """Record how a step went, how long it took (ms) and the values it used/produced."""
+        entry: Dict[str, Any] = {
+            "stepOrder": step_order,
+            "status": status.value,
+            "durationMs": round(duration_ms, 1) if duration_ms is not None else None,
+        }
+        if inputs:
+            entry["inputs"] = inputs
+        if outputs:
+            entry["outputs"] = outputs
+        self.step_results.append(entry)
 
     # Legacy property aliases for backward compatibility with API responses
     @property

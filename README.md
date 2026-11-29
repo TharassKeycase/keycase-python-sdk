@@ -463,6 +463,47 @@ the agent, so Keycase can show how long each step took:
 No code is needed in your keywords. Older Keycase servers that do not accept
 `stepResults` are handled automatically: the result is sent again without it.
 
+### Step values
+
+Each step also reports the values the keyword actually received (`inputs`) and
+returned (`outputs`) - after environment variables, connections from earlier
+steps and value resolvers - so the run results show e.g.
+`{{$randomEmail}}` → `emma.bakker.k3f9a2@example.com`.
+
+**Value resolvers** turn configured values into real ones before a keyword runs.
+The keyword receives the resolved values, and those are what is reported:
+
+```python
+from keycase_agent import ValueResolver
+
+@ValueResolver
+def generated_values(inputs, step):        # step: flow, step order, keyword, instance
+    return {name: my_generator.resolve(value) for name, value in inputs.items()}
+```
+
+An error raised by a resolver fails the step with its message.
+
+**`report_value()`** reports a value produced inside a keyword that is not a
+declared output:
+
+```python
+from keycase_agent import keyword, report_value
+
+@keyword("Place Order")
+def place_order() -> dict:
+    ...
+    report_value("orderNumber", page.locator("#order-no").inner_text())
+    return {}
+```
+
+**Sensitive values are never sent**, only their name. A value counts as
+sensitive when the parameter is marked sensitive in Keycase (keyword parameter
+or environment variable), declared with `sensitive=True`
+(`@input_param("pin", sensitive=True)`), named like a secret (`password`,
+`token`, `apiKey`, `authorization`, ...), or reported with
+`report_value(..., sensitive=True)`. Values are limited to 2,000 characters;
+objects that are not JSON are reported as text.
+
 ## Architecture
 
 ```

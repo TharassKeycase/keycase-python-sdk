@@ -190,15 +190,22 @@ class KeycaseAgent:
                     logger.info(f"Successfully sent result on attempt {attempt}")
                     return response.data
 
-                # Older servers reject the optional per-step results: send without
-                if response.error_code == SCHEMA_MISMATCH_CODE and _has_step_results(
-                    result
+                # Older servers reject optional fields they do not know: first drop
+                # the step values (keeping durations), then the step results entirely
+                for downgrade, what in (
+                    (_without_step_values, "step values"),
+                    (_without_step_results, "per-step results"),
                 ):
+                    if response.error_code != SCHEMA_MISMATCH_CODE:
+                        break
+                    smaller = downgrade(result)
+                    if smaller == result:
+                        continue
                     logger.warning(
-                        "The server does not accept per-step results (upgrade the "
-                        "server to see step durations); sending the result without them"
+                        f"The server does not accept {what} (upgrade the server to "
+                        "see them); sending the result without them"
                     )
-                    result = _without_step_results(result)
+                    result = smaller
                     response = auth_request_with_details(
                         "POST", url, token, data=result
                     )
@@ -367,7 +374,11 @@ class KeycaseAgent:
         if isinstance(response, str):
             response = json.loads(response)
 
-        logger.debug(f"Received execution plan response: {response}")
+        plan = response.get("plan") or {}
+        logger.debug(
+            f"Received execution plan: {len(plan.get('flows', []))} flow(s), "
+            f"{len(plan.get('keywordInstances', []))} keyword instance(s)"
+        )
         return json.dumps(response.get("plan", {}))
 
     def _on_shutdown_signal(self, signum: int, frame) -> None:
@@ -384,8 +395,18 @@ class KeycaseAgent:
 SCHEMA_MISMATCH_CODE = 4002
 
 
-def _has_step_results(result: Dict[str, Any]) -> bool:
-    return any("stepResults" in f for f in result.get("flowResults", []))
+def _without_step_values(result: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy without the inputs/outputs of steps (for servers that only know durations)."""
+    flows = []
+    for f in result.get("flowResults", []):
+        if "stepResults" in f:
+            steps = [
+                {k: v for k, v in s.items() if k not in ("inputs", "outputs")}
+                for s in f["stepResults"]
+            ]
+            f = {**f, "stepResults": steps}
+        flows.append(f)
+    return {**result, "flowResults": flows}
 
 
 def _without_step_results(result: Dict[str, Any]) -> Dict[str, Any]:
