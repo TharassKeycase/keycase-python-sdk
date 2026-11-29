@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet
 
+## [0.2.0b2] - 2026-11-29
+
+### Added
+- **Per-step results**: each flow result now includes `stepResults` with every
+  step's status (`PASSED`, `FAILED`, `NOT_RUN`, `SKIPPED`) and duration in
+  milliseconds, measured with a monotonic clock. Keycase shows the durations on
+  the steps of the run results. Time spent in `@OnStepFailure` hooks is not
+  counted in the failed step's duration.
+- Servers that do not know `stepResults` yet reject it as a schema mismatch
+  (code 4002); the agent then resends the result once without it, so no
+  results are lost.
+
 ## [0.2.0b1] - 2026-11-29
 
 ### Added
@@ -73,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter types (number, integer, boolean, object, array) are accepted but treated as strings
 - Full type validation planned for Phase 2 (see ROADMAP.md)
 
-[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b1...HEAD
+[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b2...HEAD
+[0.2.0b2]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b1...v0.2.0b2
 [0.2.0b1]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b3...v0.2.0b1
 [0.1.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b2...v0.1.0b3
 [0.1.0b1]: https://github.com/TharassKeycase/keycase-python-sdk/releases/tag/v0.1.0b1

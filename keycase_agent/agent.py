@@ -190,6 +190,22 @@ class KeycaseAgent:
                     logger.info(f"Successfully sent result on attempt {attempt}")
                     return response.data
 
+                # Older servers reject the optional per-step results: send without
+                if response.error_code == SCHEMA_MISMATCH_CODE and _has_step_results(
+                    result
+                ):
+                    logger.warning(
+                        "The server does not accept per-step results (upgrade the "
+                        "server to see step durations); sending the result without them"
+                    )
+                    result = _without_step_results(result)
+                    response = auth_request_with_details(
+                        "POST", url, token, data=result
+                    )
+                    if response.success:
+                        logger.info(f"Successfully sent result on attempt {attempt}")
+                        return response.data
+
                 # Check if this is an "already completed" error - treat as success
                 if response.error_code in ALREADY_COMPLETED_CODES:
                     logger.info(
@@ -362,3 +378,22 @@ class KeycaseAgent:
         self.auth_service.stop()
         if self.ws_client:
             self.ws_client.stop()
+
+
+# Server error code for a request body that does not match its JSON schema
+SCHEMA_MISMATCH_CODE = 4002
+
+
+def _has_step_results(result: Dict[str, Any]) -> bool:
+    return any("stepResults" in f for f in result.get("flowResults", []))
+
+
+def _without_step_results(result: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of the result in the shape older servers accept."""
+    return {
+        **result,
+        "flowResults": [
+            {k: v for k, v in f.items() if k != "stepResults"}
+            for f in result.get("flowResults", [])
+        ],
+    }

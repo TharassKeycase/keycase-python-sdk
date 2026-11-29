@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, Union
@@ -24,7 +25,12 @@ from .models.execute_plan import (
     KeywordInstance,
     execute_plan_from_json,
 )
-from .models.execution_result import ExecutionResultData, FlowResult, StatusEnum
+from .models.execution_result import (
+    ExecutionResultData,
+    FlowResult,
+    StatusEnum,
+    StepStatus,
+)
 from .models.execution_run_mode_types import ExecutionPlanRunMode
 from .models.websocket_event_types import WebSocketEventType
 from .utils.event_sender import completed_execution, progress_event
@@ -314,11 +320,15 @@ class ExecutionManager:
 
         flow_failed = False
         step_outputs: StepOutputs = {}
+        # stepOrder -> (status, duration in ms); steps missing here did not run
+        outcomes: Dict[int, Tuple[StepStatus, Optional[float]]] = {}
 
         for step in flow.steps:
             if self.stop_execution.is_set():
                 break
 
+            # Monotonic clock: immune to system clock changes during the step
+            started = time.monotonic()
             executed_steps.add((flow.id, step.instanceId))
             # lets attach() know which flow / step it belongs to
             set_step(flow.id, step.sequenceOrder, step.id)
@@ -330,6 +340,7 @@ class ExecutionManager:
                 flow_result.set_failed_on_step_id(step.sequenceOrder)
                 flow_result.set_message("Keyword instance not found")
                 flow_result.set_status(StatusEnum.FAILED)
+                outcomes[step.sequenceOrder] = (StepStatus.FAILED, _ms_since(started))
                 flow_failed = True
                 break
 
@@ -340,6 +351,7 @@ class ExecutionManager:
                     f"Function for {instance.keywordName} not found"
                 )
                 flow_result.set_status(StatusEnum.FAILED)
+                outcomes[step.sequenceOrder] = (StepStatus.FAILED, _ms_since(started))
                 flow_failed = True
                 break
 
@@ -438,10 +450,12 @@ class ExecutionManager:
                 self._process_output_params(
                     step, instance, output_params, result, step_outputs
                 )
+                outcomes[step.sequenceOrder] = (StepStatus.PASSED, _ms_since(started))
 
             except ParameterValidationError as e:
                 # Strict validation failure - parameter mismatch
                 logger.error(f"Parameter validation failed: {e.detailed_message}")
+                outcomes[step.sequenceOrder] = (StepStatus.FAILED, _ms_since(started))
                 flow_result.set_failed_on_step_id(step.sequenceOrder)
                 flow_result.set_message(e.detailed_message)
                 flow_result.set_status(StatusEnum.FAILED)
@@ -449,6 +463,8 @@ class ExecutionManager:
                 break
 
             except Exception as e:
+                # Measured before the failure hooks run: their time is not the step's
+                outcomes[step.sequenceOrder] = (StepStatus.FAILED, _ms_since(started))
                 error_msg = self._enhance_error_message(str(e), func)
                 flow_result.set_failed_on_step_id(step.sequenceOrder)
                 flow_result.set_message(error_msg)
@@ -469,6 +485,13 @@ class ExecutionManager:
                 break
 
         set_step(None, None)
+
+        # One entry per step, in flow order; steps never reached are NOT_RUN
+        for step in flow.steps:
+            status, duration_ms = outcomes.get(
+                step.sequenceOrder, (StepStatus.NOT_RUN, None)
+            )
+            flow_result.add_step_result(step.sequenceOrder, status, duration_ms)
 
         if not flow_failed:
             flow_result.set_status(StatusEnum.PASSED)
@@ -674,6 +697,8 @@ class ExecutionManager:
         flow_result.started_execution()
         flow_result.set_status(StatusEnum.SKIPPED)
         flow_result.set_message("Flow skipped due to Skip run mode")
+        for step in flow.steps:
+            flow_result.add_step_result(step.sequenceOrder, StepStatus.SKIPPED)
         flow_result.completed_execution()
         return flow_result
 
@@ -861,6 +886,11 @@ class ExecutionManager:
                 expected_params=defined_input_names,
                 received_params=json_input_names,
             )
+
+
+def _ms_since(started: float) -> float:
+    """Milliseconds elapsed since a time.monotonic() reading."""
+    return (time.monotonic() - started) * 1000
 
 
 def _accepts_argument(func: Callable) -> bool:
