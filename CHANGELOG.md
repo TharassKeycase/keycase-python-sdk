@@ -10,6 +10,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet
 
+## [0.2.0b3] - 2026-11-29
+
+### Added
+- **Step values**: each step result now includes the values the keyword
+  actually received (`inputs`, after environment variables, connections and
+  value resolvers) and produced (`outputs`). Keycase shows them next to the
+  configured values in the run results.
+- **`@ValueResolver`**: register functions that turn configured values into
+  real ones (generated test data, lookups) before a keyword runs; the resolved
+  values are what the keyword gets and what is reported.
+- **`report_value(name, value, sensitive=False)`**: report a value produced
+  inside a keyword (an id read from the screen); shown with the step.
+- `sensitive=True` on `@param` / `@input_param` / `@output_param`.
+
+### Security
+- Sensitive values are never sent, only their name: parameters marked
+  sensitive by the server (sensitive keyword parameters or variables) or in
+  the SDK, names that look like secrets (password, token, apiKey, ...), and
+  values reported with `sensitive=True`.
+- Inputs fed by a sensitive output of an earlier step (through a connection)
+  are treated as sensitive too.
+- **Logs no longer contain secrets**: step inputs, connected values and outputs
+  are logged with sensitive values as `***`; the agent's access token is
+  redacted from logged websocket events; the execution plan is no longer logged
+  in full (only its size).
+
+### Changed
+- Servers that do not accept step values get the result without them (step
+  durations kept); servers without per-step results get it without those.
+
 ## [0.2.0b2] - 2026-11-29
 
 ### Added
@@ -85,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter types (number, integer, boolean, object, array) are accepted but treated as strings
 - Full type validation planned for Phase 2 (see ROADMAP.md)
 
-[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b2...HEAD
+[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b3...HEAD
+[0.2.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b2...v0.2.0b3
 [0.2.0b2]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b1...v0.2.0b2
 [0.2.0b1]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b3...v0.2.0b1
 [0.1.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b2...v0.1.0b3

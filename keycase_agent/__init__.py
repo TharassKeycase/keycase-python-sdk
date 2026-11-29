@@ -49,9 +49,10 @@ from .execution_manager import ExecutionManager
 from .loader import load_keywords
 from .models.execution_result import ExecutionResultData, FlowResult, StatusEnum
 from .state_tracker import AgentStateTracker
+from .step_values import StepInfo, ValueResolver, report_value
 from .websocket_client import ConnectionState, WebSocketClient
 
-__version__ = "0.2.0b2"
+__version__ = "0.2.0b3"
 __author__ = "Keycase Team"
 
 __all__ = [
@@ -77,6 +78,10 @@ __all__ = [
     # Attachments
     "attach",
     "AttachmentUploader",
+    # Step values
+    "ValueResolver",
+    "StepInfo",
+    "report_value",
     # Parameter types
     "ParamType",
     "ParamDirection",

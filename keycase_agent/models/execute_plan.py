@@ -15,6 +15,7 @@ class Param:
         type: str,
         is_mandatory: bool,
         value: Any,
+        sensitive: bool = False,
     ) -> None:
         self.id = id
         self.name = name
@@ -22,6 +23,8 @@ class Param:
         self.type = type
         self.is_mandatory = is_mandatory
         self.value = value
+        # Set by the server for sensitive keyword parameters / sensitive variables
+        self.sensitive = sensitive
 
     # Legacy property alias for backward compatibility
     @property
@@ -147,6 +150,7 @@ def parse_param(param_data: Dict[str, Any]) -> Param:
         type=param_data["type"],
         is_mandatory=param_data["isMandatory"],
         value=param_data["value"],
+        sensitive=bool(param_data.get("sensitive", False)),
     )
 
 

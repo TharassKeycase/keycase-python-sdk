@@ -6,7 +6,7 @@ Holds where the current execution is (run, project, flow, step) so helpers such 
 
 import threading
 from concurrent.futures import Future
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 _context = threading.local()
 
@@ -37,6 +37,19 @@ def set_step(
     _context.flow_id = flow_id
     _context.step_order = step_order
     _context.step_id = step_id
+    _context.reported_values = []
+
+
+def add_reported_value(entry: Dict[str, Any]) -> None:
+    """Record a value reported by the running keyword (see report_value)."""
+    if not hasattr(_context, "reported_values"):
+        _context.reported_values = []
+    _context.reported_values.append(entry)
+
+
+def get_reported_values() -> List[Dict[str, Any]]:
+    """Values the current step reported so far."""
+    return list(getattr(_context, "reported_values", []))
 
 
 def set_attachment_sink(sink: Optional[AttachmentSink]) -> None:
@@ -64,3 +77,4 @@ def clear_context() -> None:
     _context.flow_id = None
     _context.step_order = None
     _context.attachment_sink = None
+    _context.reported_values = []

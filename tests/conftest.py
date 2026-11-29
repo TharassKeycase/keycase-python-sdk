@@ -136,3 +136,36 @@ def reset_logging():
     # Clean up after test
     for handler in logging.root.handlers[:]:
         logging.root.removeHandler(handler)
+
+
+@pytest.fixture
+def sending_agent():
+    """A KeycaseAgent ready to send results (no real authentication or connection)."""
+    from datetime import datetime, timedelta
+
+    from keycase_agent.agent import KeycaseAgent
+    from keycase_agent.auth import AuthCredentials, AuthService
+
+    config = {
+        "HTTP_URL": "http://localhost:8080/api",
+        "AGENT_TOKEN": "agt_test_token_123456789",
+        "AGENT_NAME": "test-agent-01",
+        "AGENT_VERSION": "1.0.0",
+        "AGENT_CAPABILITIES": [],
+        "AGENT_TAGS": [],
+    }
+    with patch.object(AuthService, "__init__", lambda self, **kwargs: None):
+        agent = KeycaseAgent(config)
+    agent.auth_service = Mock(spec=AuthService)
+    agent.auth_service.get_token.return_value = "tok"
+    agent.auth_service.authenticate.return_value = AuthCredentials(
+        agent_id=1,
+        organization_id=1,
+        access_token="tok",
+        refresh_token="r",
+        session_id="s",
+        ws_url="ws://x",
+        token_expires_at=datetime.now() + timedelta(hours=1),
+    )
+    return agent
+

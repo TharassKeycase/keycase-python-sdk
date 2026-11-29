@@ -10,6 +10,8 @@ from typing import Any, Callable, Dict, Optional
 
 import websocket
 
+from .utils.redact import redact_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -265,7 +267,7 @@ class WebSocketClient:
         if self.ws and self.ws.sock and self.ws.sock.connected:
             try:
                 self.ws.send(data)
-                logger.debug(f"Sent data: {data}")
+                logger.debug(f"Sent data: {redact_text(data)}")
                 return True
             except Exception as e:
                 logger.error(f"Failed to send data: {e}")
@@ -353,7 +355,7 @@ class WebSocketClient:
                 else:
                     self.pending_messages.put(data, block=False)
 
-                logger.debug(f"Queued message for later delivery: {data}")
+                logger.debug(f"Queued message for later delivery: {redact_text(data)}")
                 return False
             except queue.Full:
                 logger.warning("Message queue full, dropping message")
