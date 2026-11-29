@@ -17,7 +17,7 @@ A professional Python SDK for Keycase Agent execution and keyword integration. T
 
 ### Python Version
 
-- **Python 3.8 or higher** is required
+- **Python 3.10 or higher** is required
 
 Check your Python version:
 
@@ -366,6 +366,86 @@ all_schemas = get_all_keyword_schemas()
 Place your keyword files in a folder and load them with `load_keywords('your_folder')`.
 
 See the `examples/` folder for sample keyword implementations.
+
+## Attachments (screenshots, videos, logs)
+
+Keywords can attach files to the run. They are shown with the step (or the whole
+flow) in the Keycase run results - e.g. a screenshot of the failing step.
+
+Keycase is technology agnostic: `attach()` takes anything your tool produces -
+a file path, bytes, or a binary file-like object - from a browser, mobile or
+desktop driver, an HTTP client, a CLI tool or a logger.
+
+```python
+from keycase_agent import keyword, attach
+
+@keyword("Check Dashboard")
+def check_dashboard() -> dict:
+    ...
+    attach("dashboard.png")                              # a file on disk
+    attach(image_bytes, name="after-login.png")          # raw bytes
+    attach(response_body, name="response.json")          # JSON / text logs
+    attach("session.webm", scope="flow")                 # the whole flow
+    return {}
+```
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `source` | - | File path, bytes, or binary file-like object |
+| `name` | file name | Display name |
+| `kind` | from type | `SCREENSHOT`, `VIDEO`, `TRACE`, `LOG` or `OTHER` |
+| `mime_type` | from name / content | Content type |
+| `scope` | `"step"` | `"step"` or `"flow"` |
+| `wait` | `False` | Block until uploaded and return the attachment id |
+| `timeout` | none | With `wait=True`, the maximum seconds to wait |
+
+Allowed types: PNG, JPEG, WebP, GIF (10 MB) · WebM, MP4 (100 MB) ·
+ZIP, e.g. traces (100 MB) · plain text, JSON (10 MB). Per run: 500 files, 1 GB.
+
+Notes:
+- **Background uploads**: the file is read and validated immediately (you may
+  delete it right after), then uploaded in the background so the keyword is not
+  slowed down. Use `attach(..., wait=True)` to block and get the attachment id.
+- **Best effort**: `attach()` never raises. If a file is invalid or the upload
+  fails, the reason is logged and the step continues.
+- The run waits for pending uploads before it sends its results (the server only
+  accepts attachments while the run is in progress). After
+  `ExecutionManager(attachment_drain_timeout=300)` seconds the results are sent
+  anyway and the remaining uploads are dropped, with a warning.
+- Requires a Keycase server with attachment support. Older servers are detected
+  and attachments are switched off for the run after one log message.
+- **Local mode** (`ExecutionManager(mode="local")`): nothing is uploaded; files
+  are saved under `keycase-results/<run_id>/flow-<id>/step-<n>/` (or `flow/`)
+  and listed per flow in the results. Choose the folder with
+  `ExecutionManager(mode="local", attachments_dir="my-folder")`, or pass
+  `attachments_dir=None` to ignore attachments.
+
+  ```python
+  results = manager.execute_local(plan)
+  for flow in results["result"]["flowResults"]:
+      for a in flow.get("attachments", []):
+          print(a["stepOrder"], a["kind"], a["path"])
+  ```
+
+### Capture evidence when a step fails
+
+`@OnStepFailure` runs when a keyword raises, while the failed step is still the
+current step, so anything you `attach()` there lands on that step. Capture
+whatever your tooling offers; the hook is the same for every technology:
+
+```python
+from keycase_agent import OnStepFailure, attach
+
+@OnStepFailure
+def capture_evidence(failure):
+    # failure: flow_id, flow_name, step_order, keyword_name, instance_name, error, message
+    attach(my_driver.screenshot(), name=f"{failure.keyword_name}.png")
+    attach("\n".join(recent_log_lines).encode(), name="failure.log")
+```
+
+The hook may also take no argument. It only runs for errors raised by a keyword
+(not for plan problems such as a missing keyword), and an error inside the hook
+is logged without changing the step's result.
 
 ## Architecture
 

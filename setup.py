@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(    
     name="keycase-agent-sdk",
-    version="0.1.0b3",
+    version="0.2.0b1",
     packages=find_packages(),
     include_package_data=True,
     install_requires=[
@@ -16,5 +16,5 @@ setup(
             "keycase-agent=keycase_agent.__init__:start_agent"
         ]
     },
-    python_requires=">=3.8",
+    python_requires=">=3.10",
 )

@@ -21,13 +21,16 @@ Basic Usage:
 """
 
 from .agent import KeycaseAgent
+from .attachments import AttachmentUploader, attach
 from .auth import AuthService
 from .config import load_config
 from .decorators import (
     AfterRun,
     BeforeRun,
+    OnStepFailure,
     ParamDirection,
     ParamType,
+    StepFailure,
     get_all_keyword_schemas,
     get_keyword_schema,
     input_param,
@@ -48,7 +51,7 @@ from .models.execution_result import ExecutionResultData, FlowResult, StatusEnum
 from .state_tracker import AgentStateTracker
 from .websocket_client import ConnectionState, WebSocketClient
 
-__version__ = "0.1.0"
+__version__ = "0.2.0b1"
 __author__ = "Keycase Team"
 
 __all__ = [
@@ -69,6 +72,11 @@ __all__ = [
     # Hook decorators
     "BeforeRun",
     "AfterRun",
+    "OnStepFailure",
+    "StepFailure",
+    # Attachments
+    "attach",
+    "AttachmentUploader",
     # Parameter types
     "ParamType",
     "ParamDirection",
