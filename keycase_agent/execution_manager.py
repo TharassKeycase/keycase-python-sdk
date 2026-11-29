@@ -7,11 +7,17 @@ import re
 import threading
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
-from .decorators import ParamDirection, after_run_hooks, before_run_hooks
+from .decorators import (
+    ParamDirection,
+    StepFailure,
+    after_run_hooks,
+    before_run_hooks,
+    on_step_failure_hooks,
+)
 from .exceptions import ParameterValidationError
-from .execution_context import clear_context, set_context
+from .execution_context import clear_context, set_attachment_sink, set_context, set_step
 from .models.execute_plan import (
     Flow,
     FlowConnection,
@@ -22,6 +28,9 @@ from .models.execution_result import ExecutionResultData, FlowResult, StatusEnum
 from .models.execution_run_mode_types import ExecutionPlanRunMode
 from .models.websocket_event_types import WebSocketEventType
 from .utils.event_sender import completed_execution, progress_event
+
+if TYPE_CHECKING:
+    from .attachments import AttachmentUploader, LocalAttachmentStore, UploadQueue
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +53,9 @@ class ExecutionManager:
         send_result_callback: Optional[ResultCallback] = None,
         update_status_callback: Optional[StatusCallback] = None,
         mode: str = "websocket",
+        attachment_uploader: Optional["AttachmentUploader"] = None,
+        attachment_drain_timeout: float = 300.0,
+        attachments_dir: Optional[str] = "keycase-results",
     ) -> None:
         """Initialize ExecutionManager with configurable mode.
 
@@ -51,6 +63,11 @@ class ExecutionManager:
             send_result_callback: Callback for sending results (websocket mode)
             update_status_callback: Callback for status updates (websocket mode)
             mode: 'websocket' or 'local' - determines how results are handled
+            attachment_uploader: Uploads files passed to ``attach()`` (websocket mode)
+            attachment_drain_timeout: Seconds to wait for background attachment
+                uploads before the results are sent anyway
+            attachments_dir: Local mode: folder where ``attach()`` saves files
+                (``<dir>/<run_id>/flow-<id>/step-<n>/``); None ignores attachments
 
         Raises:
             ValueError: If websocket mode is selected without required callbacks
@@ -61,6 +78,9 @@ class ExecutionManager:
         self.stop_execution = threading.Event()
         self.mode = mode
         self.local_results: Dict[str, Dict[str, Any]] = {}
+        self.attachment_uploader = attachment_uploader
+        self.attachment_drain_timeout = attachment_drain_timeout
+        self.attachments_dir = attachments_dir
 
         if mode == "websocket":
             if not send_result_callback or not update_status_callback:
@@ -163,6 +183,8 @@ class ExecutionManager:
             f"Processing execution plan for run {run_id} in project {project_id}"
         )
         set_context(run_id, project_id)
+        upload_queue = self._start_attachment_queue(project_id, run_id)
+        local_store = self._start_local_attachments(run_id)
         result_data = ExecutionResultData(run_id)
 
         executed_steps: Set[Tuple[int, int]] = set()
@@ -232,7 +254,12 @@ class ExecutionManager:
                     timezone.utc
                 ).isoformat()
 
-            self.send_result_callback(project_id, run_id, result_data.to_dict())
+            # The server only accepts attachments while the run is active
+            self._drain_attachments(run_id, upload_queue)
+            result_dict = result_data.to_dict()
+            if local_store is not None:
+                local_store.add_to_results(result_dict)
+            self.send_result_callback(project_id, run_id, result_dict)
             with self.execution_tracker_lock:
                 if self.mode == "websocket":
                     completed_execution(
@@ -251,6 +278,8 @@ class ExecutionManager:
                     hook()
                 except Exception as e:
                     logger.error(f"After hook {hook.__name__} failed: {e}")
+            if upload_queue is not None:
+                upload_queue.close()
             clear_context()
             self.update_status_callback(False)
 
@@ -291,6 +320,8 @@ class ExecutionManager:
                 break
 
             executed_steps.add((flow.id, step.instanceId))
+            # lets attach() know which flow / step it belongs to
+            set_step(flow.id, step.sequenceOrder, step.id)
             instance = next(
                 (i for i in keyword_instances if i.id == step.instanceId), None
             )
@@ -423,7 +454,21 @@ class ExecutionManager:
                 flow_result.set_message(error_msg)
                 flow_result.set_status(StatusEnum.FAILED)
                 flow_failed = True
+                # Still inside the step, so attach() in a hook lands on this step
+                self._run_step_failure_hooks(
+                    StepFailure(
+                        flow_id=flow.id,
+                        flow_name=flow.name,
+                        step_order=step.sequenceOrder,
+                        keyword_name=instance.keywordName,
+                        instance_name=instance.name,
+                        error=e,
+                        message=error_msg,
+                    )
+                )
                 break
+
+        set_step(None, None)
 
         if not flow_failed:
             flow_result.set_status(StatusEnum.PASSED)
@@ -435,6 +480,81 @@ class ExecutionManager:
             )
 
         return flow_result
+
+    def _start_attachment_queue(
+        self, project_id: Union[int, str], run_id: Union[int, str]
+    ) -> Optional["UploadQueue"]:
+        """Install the attach() sink for this run (websocket mode with an uploader)."""
+        if self.mode != "websocket" or self.attachment_uploader is None:
+            return None
+        from .attachments import UploadQueue
+
+        uploader = self.attachment_uploader
+
+        def upload(
+            flow_id: int,
+            step_order: Optional[int],
+            data: bytes,
+            file_name: str,
+            mime_type: str,
+            kind: str,
+        ) -> Optional[str]:
+            return uploader.upload(
+                project_id,
+                run_id,
+                flow_id,
+                step_order,
+                data,
+                file_name,
+                mime_type,
+                kind,
+            )
+
+        queue = UploadQueue(upload, name=f"Attachments-{run_id}")
+        set_attachment_sink(queue.submit)
+        return queue
+
+    def _start_local_attachments(
+        self, run_id: Union[int, str]
+    ) -> Optional["LocalAttachmentStore"]:
+        """Install the attach() sink that saves to disk (local mode)."""
+        if self.mode != "local" or not self.attachments_dir:
+            return None
+        from .attachments import LocalAttachmentStore
+
+        store = LocalAttachmentStore(self.attachments_dir, run_id)
+        set_attachment_sink(store.save)
+        return store
+
+    def _drain_attachments(
+        self, run_id: Union[int, str], queue: Optional["UploadQueue"]
+    ) -> None:
+        """Wait for background uploads; give up after the drain timeout."""
+        if queue is None:
+            return
+        pending = queue.pending
+        if pending:
+            logger.info(f"Waiting for {pending} attachment upload(s) to finish...")
+        if not queue.drain(timeout=self.attachment_drain_timeout):
+            dropped = queue.pending
+            queue.close()
+            logger.warning(
+                f"Run {run_id}: {dropped} attachment(s) still uploading after "
+                f"{self.attachment_drain_timeout:.0f}s; sending results without them"
+            )
+
+    def _run_step_failure_hooks(self, failure: StepFailure) -> None:
+        """Call @OnStepFailure hooks; their errors never change the step result."""
+        for hook in on_step_failure_hooks:
+            name = getattr(hook, "__name__", repr(hook))
+            try:
+                logger.info(f"Running step failure hook: {name}")
+                if _accepts_argument(hook):
+                    hook(failure)
+                else:
+                    hook()
+            except Exception as e:
+                logger.error(f"Step failure hook {name} failed: {e}")
 
     def _process_output_params(
         self,
@@ -741,3 +861,20 @@ class ExecutionManager:
                 expected_params=defined_input_names,
                 received_params=json_input_names,
             )
+
+
+def _accepts_argument(func: Callable) -> bool:
+    """True if func can be called with one positional argument."""
+    try:
+        params = inspect.signature(func).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return any(
+        p.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        )
+        for p in params
+    )

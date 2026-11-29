@@ -10,6 +10,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet
 
+## [0.2.0b1] - 2026-11-29
+
+### Added
+- **Run attachments**: `attach()` uploads files produced by a keyword
+  (screenshots, videos, traces, logs) so they appear with the step - or the
+  whole flow - in the Keycase run results. Technology agnostic: accepts a file
+  path, bytes or a binary file-like object; the type is derived from the name
+  or the content. Files go straight to object storage through a presigned URL.
+  Attachments are best effort: problems are logged and never fail a step.
+  Requires a Keycase server with attachment support; on older servers (404) or
+  without storage configured (503) attachments are switched off for the run.
+- Attachments upload in the background (`attach()` returns at once; memory is
+  bounded). The run waits for them before posting results, up to
+  `ExecutionManager(attachment_drain_timeout=300)` seconds.
+  `attach(..., wait=True)` blocks and returns the attachment id.
+- **`@OnStepFailure` hook**: runs when a keyword raises, with a `StepFailure`
+  (flow, step, keyword, instance, error, message), while the failed step is
+  still current - so `attach()` in the hook lands on the failed step.
+- **Attachments in local mode**: `attach()` saves files to
+  `keycase-results/<run_id>/flow-<id>/step-<n>/` (configurable with
+  `ExecutionManager(attachments_dir=...)`, `None` to ignore) and each local flow
+  result lists them under `attachments` with their path.
+- Execution context now tracks the current `flow_id` and `step_order`.
+- `examples/attachments_example.py`: attachments and `@OnStepFailure` with the
+  standard library only; runs locally with `python examples/attachments_example.py`.
+
+### Fixed
+- `keycase_agent.__version__` now matches the package version.
+
 ## [0.1.0b3] - 2026-07-14
 
 ### Fixed
@@ -40,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter types (number, integer, boolean, object, array) are accepted but treated as strings
 - Full type validation planned for Phase 2 (see ROADMAP.md)
 
-[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b3...HEAD
+[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b1...HEAD
+[0.2.0b1]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b3...v0.2.0b1
 [0.1.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b2...v0.1.0b3
 [0.1.0b1]: https://github.com/TharassKeycase/keycase-python-sdk/releases/tag/v0.1.0b1

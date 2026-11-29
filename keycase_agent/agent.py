@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from .attachments import AttachmentUploader
 from .auth import AuthService
 from .event_handler import EventHandler
 from .execution_manager import ExecutionManager
@@ -72,9 +73,14 @@ class KeycaseAgent:
             capabilities=self.capabilities,
             tags=self.tags,
         )
+        self.attachment_uploader = AttachmentUploader(
+            http_url=self.http_url,
+            token_provider=self.auth_service.get_token,
+        )
         self.execution_manager = ExecutionManager(
             send_result_callback=self._send_result,
             update_status_callback=self._update_status,
+            attachment_uploader=self.attachment_uploader,
         )
 
         self.event_handler = EventHandler(

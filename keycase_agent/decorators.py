@@ -412,3 +412,41 @@ def AfterRun(func: Callable) -> Callable:
     """
     after_run_hooks.append(func)
     return func
+
+
+# ---- OnStepFailure Hook ----
+
+
+@dataclass
+class StepFailure:
+    """Details of a failed step, passed to ``@OnStepFailure`` hooks."""
+
+    flow_id: int
+    flow_name: str
+    step_order: int
+    keyword_name: str
+    instance_name: str
+    error: BaseException
+    message: str
+
+
+on_step_failure_hooks: List[Callable] = []
+
+
+def OnStepFailure(func: Callable) -> Callable:
+    """Decorator to register a function to run when a keyword raises an error.
+
+    The hook runs right after the failure, while the failed step is still the
+    current step, so ``attach()`` inside it attaches to that step. Use it for
+    whatever evidence your tooling can capture (a screenshot, a page/screen dump,
+    the last log lines, a recording). The hook may take a :class:`StepFailure`
+    argument or no argument. Errors raised by the hook are logged and never change
+    the step's result.
+
+    Usage:
+        @OnStepFailure
+        def capture_evidence(failure):
+            attach(driver.get_screenshot_as_png(), name=f"{failure.keyword_name}.png")
+    """
+    on_step_failure_hooks.append(func)
+    return func

@@ -46,3 +46,6 @@ failed_results/
 *.pyc
 
 CLAUDE*
+
+# Local-mode attachments (attach() without a server)
+keycase-results/

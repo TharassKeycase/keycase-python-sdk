@@ -9,6 +9,7 @@ This folder contains example keyword implementations demonstrating how to use th
 | `calculator.py` | Basic arithmetic operations (add, subtract, multiply, divide) |
 | `string_operations.py` | String manipulation keywords (concat, upper, lower, etc.) |
 | `advanced_examples.py` | Advanced features: choices, multiple outputs, auto-discovery |
+| `attachments_example.py` | Attach reports, responses and images; capture evidence with `@OnStepFailure`. Run it directly to try it locally: `python examples/attachments_example.py` |
 
 ## Usage
 
