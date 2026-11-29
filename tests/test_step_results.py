@@ -2,13 +2,10 @@
 
 import json
 import time
-from datetime import datetime, timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 
-from keycase_agent.agent import KeycaseAgent
-from keycase_agent.auth import AuthCredentials, AuthService
 from keycase_agent.decorators import (
     OnStepFailure,
     keyword,
@@ -155,31 +152,6 @@ def test_flow_without_step_results_keeps_original_shape():
 # ─── Sending results to older servers ────────────────────────────────────────
 
 
-def _agent():
-    config = {
-        "HTTP_URL": "http://localhost:8080/api",
-        "AGENT_TOKEN": "agt_test_token_123456789",
-        "AGENT_NAME": "test-agent-01",
-        "AGENT_VERSION": "1.0.0",
-        "AGENT_CAPABILITIES": [],
-        "AGENT_TAGS": [],
-    }
-    with patch.object(AuthService, "__init__", lambda self, **kwargs: None):
-        agent = KeycaseAgent(config)
-    agent.auth_service = Mock(spec=AuthService)
-    agent.auth_service.get_token.return_value = "tok"
-    agent.auth_service.authenticate.return_value = AuthCredentials(
-        agent_id=1,
-        organization_id=1,
-        access_token="tok",
-        refresh_token="r",
-        session_id="s",
-        ws_url="ws://x",
-        token_expires_at=datetime.now() + timedelta(hours=1),
-    )
-    return agent
-
-
 RESULT = {
     "runId": 1,
     "startDateTime": "a",
@@ -202,10 +174,10 @@ SCHEMA_MISMATCH = ApiResponse(
 
 
 @patch("keycase_agent.agent.auth_request_with_details")
-def test_old_server_gets_result_without_step_results(send):
+def test_old_server_gets_result_without_step_results(send, sending_agent):
     send.side_effect = [SCHEMA_MISMATCH, ApiResponse(success=True, status_code=201)]
 
-    _agent()._send_result(1, 1, json.loads(json.dumps(RESULT)))
+    sending_agent._send_result(1, 1, json.loads(json.dumps(RESULT)))
 
     first, second = (c.kwargs["data"] for c in send.call_args_list)
     assert "stepResults" in first["flowResults"][0]
@@ -217,13 +189,13 @@ def test_old_server_gets_result_without_step_results(send):
 @patch("keycase_agent.agent.time.sleep")
 @patch("keycase_agent.agent.auth_request_with_details")
 def test_schema_error_without_step_results_is_not_retried_specially(
-    send, _sleep, tmp_path, monkeypatch
+    send, _sleep, tmp_path, monkeypatch, sending_agent
 ):
     monkeypatch.chdir(tmp_path)  # failed results are saved locally
     send.return_value = SCHEMA_MISMATCH
     plain = {**RESULT, "flowResults": [{"id": 7, "name": "f", "status": "PASSED"}]}
 
-    _agent()._send_result(1, 1, plain)
+    sending_agent._send_result(1, 1, plain)
 
     # only the normal retry loop: every attempt sends the same body
     bodies = [c.kwargs["data"] for c in send.call_args_list]

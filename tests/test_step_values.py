@@ -294,11 +294,9 @@ def test_without_step_values_keeps_durations():
 
 
 @patch("keycase_agent.agent.auth_request_with_details")
-def test_server_with_durations_only_gets_durations(send):
-    from tests.test_step_results import _agent
-
+def test_server_with_durations_only_gets_durations(send, sending_agent):
     send.side_effect = [SCHEMA_MISMATCH, ApiResponse(success=True, status_code=201)]
-    _agent()._send_result(1, 1, json.loads(json.dumps(RESULT)))
+    sending_agent._send_result(1, 1, json.loads(json.dumps(RESULT)))
     second = send.call_args_list[1].kwargs["data"]
     assert second["flowResults"][0]["stepResults"] == [
         {"stepOrder": 0, "status": "PASSED", "durationMs": 5.0}
@@ -307,15 +305,13 @@ def test_server_with_durations_only_gets_durations(send):
 
 
 @patch("keycase_agent.agent.auth_request_with_details")
-def test_oldest_server_gets_no_step_results(send):
-    from tests.test_step_results import _agent
-
+def test_oldest_server_gets_no_step_results(send, sending_agent):
     send.side_effect = [
         SCHEMA_MISMATCH,
         SCHEMA_MISMATCH,
         ApiResponse(success=True, status_code=201),
     ]
-    _agent()._send_result(1, 1, json.loads(json.dumps(RESULT)))
+    sending_agent._send_result(1, 1, json.loads(json.dumps(RESULT)))
     third = send.call_args_list[2].kwargs["data"]
     assert "stepResults" not in third["flowResults"][0]
     assert send.call_count == 3
