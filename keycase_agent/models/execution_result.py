@@ -3,7 +3,7 @@
 import json
 from datetime import datetime, timezone
 from enum import Enum
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 
 class StatusEnum(Enum):
@@ -22,6 +22,18 @@ class StatusEnum(Enum):
         return self.value
 
 
+class StepStatus(Enum):
+    """Outcome of a single step, reported per flow in ``stepResults``."""
+
+    PASSED = "PASSED"
+    FAILED = "FAILED"
+    NOT_RUN = "NOT_RUN"
+    SKIPPED = "SKIPPED"
+
+    def __str__(self) -> str:
+        return self.value
+
+
 class FlowResult:
     """Result of a single flow execution."""
 
@@ -33,6 +45,21 @@ class FlowResult:
         self.message: Optional[str] = None
         self.run_at: Optional[datetime] = None
         self.completed_at: Optional[datetime] = None
+        self.step_results: List[Dict[str, Any]] = []
+
+    def add_step_result(
+        self, step_order: int, status: StepStatus, duration_ms: Optional[float] = None
+    ) -> None:
+        """Record how a step went and how long it took (milliseconds)."""
+        self.step_results.append(
+            {
+                "stepOrder": step_order,
+                "status": status.value,
+                "durationMs": (
+                    round(duration_ms, 1) if duration_ms is not None else None
+                ),
+            }
+        )
 
     # Legacy property aliases for backward compatibility with API responses
     @property
@@ -68,8 +95,12 @@ class FlowResult:
         self.status = status
 
     def to_dict(self) -> dict:
-        """Convert to dictionary for JSON serialization."""
-        return {
+        """Convert to dictionary for JSON serialization.
+
+        ``stepResults`` is only included when steps were recorded, so flows without
+        it keep the original shape.
+        """
+        result: Dict[str, Any] = {
             "id": self.id,
             "failedOnStepId": self.failed_on_step_id,
             "status": str(self.status) if self.status else None,
@@ -78,6 +109,9 @@ class FlowResult:
             "completedAt": self.completed_at.isoformat() if self.completed_at else None,
             "name": self.name,
         }
+        if self.step_results:
+            result["stepResults"] = [dict(s) for s in self.step_results]
+        return result
 
 
 class ExecutionResultData:

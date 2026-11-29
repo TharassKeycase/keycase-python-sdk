@@ -312,9 +312,13 @@ class TestExecutionManager:
         mock_flow = Mock()
         mock_flow.id = 1
         mock_flow.name = "test_flow"
+        mock_flow.steps = [Mock(sequenceOrder=0), Mock(sequenceOrder=1)]
 
         # Execute
         result = self.manager._create_skipped_flow_result(mock_flow)
+
+        # Every step is reported as skipped
+        assert [s["status"] for s in result.step_results] == ["SKIPPED", "SKIPPED"]
 
         # Verify result
         assert result.status == StatusEnum.SKIPPED

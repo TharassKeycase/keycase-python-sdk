@@ -447,6 +447,22 @@ The hook may also take no argument. It only runs for errors raised by a keyword
 (not for plan problems such as a missing keyword), and an error inside the hook
 is logged without changing the step's result.
 
+## Step results
+
+Every flow result includes the outcome and duration of each step, measured by
+the agent, so Keycase can show how long each step took:
+
+```json
+"stepResults": [
+  {"stepOrder": 0, "status": "PASSED",  "durationMs": 405.2},
+  {"stepOrder": 1, "status": "FAILED",  "durationMs": 30012.0},
+  {"stepOrder": 2, "status": "NOT_RUN", "durationMs": null}
+]
+```
+
+No code is needed in your keywords. Older Keycase servers that do not accept
+`stepResults` are handled automatically: the result is sent again without it.
+
 ## Architecture
 
 ```

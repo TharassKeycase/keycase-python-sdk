@@ -51,7 +51,7 @@ from .models.execution_result import ExecutionResultData, FlowResult, StatusEnum
 from .state_tracker import AgentStateTracker
 from .websocket_client import ConnectionState, WebSocketClient
 
-__version__ = "0.2.0b1"
+__version__ = "0.2.0b2"
 __author__ = "Keycase Team"
 
 __all__ = [
