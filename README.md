@@ -504,6 +504,25 @@ or environment variable), declared with `sensitive=True`
 `report_value(..., sensitive=True)`. Values are limited to 2,000 characters;
 objects that are not JSON are reported as text.
 
+## Live view
+
+Keycase users can watch the agent's screen while a run executes. This needs a
+screen to share: a VNC server on the agent's machine, for example a virtual
+screen in Docker (see the quickstart's `docker/live-view` image).
+
+- The agent reports the `live-view` capability only when a VNC server is
+  reachable at start-up, so agents without a screen never offer it.
+- When someone clicks **Watch live**, Keycase asks the agent to stream; the
+  agent opens its own connection to Keycase and pipes the local VNC server
+  through it. No port is opened on the agent's machine.
+- Keep the VNC server view-only (e.g. `x11vnc -viewonly`) and listening on
+  localhost only.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `KEYCASE_LIVE_VIEW` | unset | unset: offered if VNC is reachable at start-up; `1`: expected (waits a few seconds for VNC); `0`: off |
+| `KEYCASE_LIVE_VIEW_VNC` | `127.0.0.1:5900` | Address of the VNC server |
+
 ## Architecture
 
 ```
