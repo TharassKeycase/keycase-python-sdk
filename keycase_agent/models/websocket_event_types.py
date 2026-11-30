@@ -13,6 +13,9 @@ class WebSocketEventType(Enum):
     AGENT_STOP_COMMAND = "agent_stop_command"
     AGENT_STOP_EXECUTION_COMMAND = "agent_stop_execution_command"
     AGENT_EXECUTION_STATUS_REQUEST = "agent_execution_status_request"
+    # Live view: server asks the agent to start / stop streaming its screen
+    AGENT_LIVE_VIEW_START = "agent_live_view_start"
+    AGENT_LIVE_VIEW_STOP = "agent_live_view_stop"
 
     # From agent client to web client
     AGENT_EXECUTION_ACCEPTED_NOTIFY = "agent_execution_accepted_notify"

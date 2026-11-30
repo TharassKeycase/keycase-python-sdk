@@ -8,10 +8,14 @@ logger = logging.getLogger(__name__)
 
 
 class EventHandler:
-    def __init__(self, execution_manager, state_tracker, get_execution_plan):
+    def __init__(
+        self, execution_manager, state_tracker, get_execution_plan, live_view=None
+    ):
         self.execution_manager = execution_manager
         self.state_tracker = state_tracker
         self.get_execution_plan = get_execution_plan
+        # LiveViewStreamer, or None when this agent has no screen to share
+        self.live_view = live_view
 
     def handle(self, message):
         try:
@@ -29,6 +33,18 @@ class EventHandler:
 
             elif event_type == WebSocketEventType.AGENT_EXECUTION_STATUS_REQUEST.value:
                 self._handle_status_request(payload)
+
+            elif event_type == WebSocketEventType.AGENT_LIVE_VIEW_START.value:
+                if self.live_view is None:
+                    logger.warning(
+                        "Live view requested but not available on this agent"
+                    )
+                else:
+                    self.live_view.start(payload.get("sessionId"))
+
+            elif event_type == WebSocketEventType.AGENT_LIVE_VIEW_STOP.value:
+                if self.live_view is not None:
+                    self.live_view.stop(payload.get("sessionId"))
 
             elif event_type == WebSocketEventType.AUTH_SUCCESS_RESPONSE.value:
                 logger.info("Authentication successful.")

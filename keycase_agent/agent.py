@@ -12,6 +12,13 @@ from .attachments import AttachmentUploader
 from .auth import AuthService
 from .event_handler import EventHandler
 from .execution_manager import ExecutionManager
+from .live_view import (
+    LIVE_VIEW_CAPABILITY,
+    LiveViewStreamer,
+    is_enabled,
+    is_expected,
+    vnc_reachable,
+)
 from .models.websocket_event_types import WebSocketEventType
 from .state_tracker import AgentStateTracker
 from .utils.auth_helper import auth_request, auth_request_with_details
@@ -56,8 +63,24 @@ class KeycaseAgent:
         self.agent_token = config["AGENT_TOKEN"]
         self.agent_name = config["AGENT_NAME"]
         self.agent_version = config.get("AGENT_VERSION", "1.0.0")
-        self.capabilities: List[str] = config.get("AGENT_CAPABILITIES", [])
+        self.capabilities: List[str] = list(config.get("AGENT_CAPABILITIES", []))
         self.tags: List[str] = config.get("AGENT_TAGS", [])
+
+        # Live view: offered only when a local VNC server is reachable (e.g. the
+        # quickstart's docker/live-view image). Waits for it only when switched on
+        # explicitly, so agents without a screen start without delay.
+        self.live_view: Optional[LiveViewStreamer] = None
+        if is_enabled() and vnc_reachable(wait_seconds=5.0 if is_expected() else 0.0):
+            self.live_view = LiveViewStreamer(
+                token_provider=lambda: self.auth_service.get_token(),
+                ws_url_provider=lambda: self.ws_url,
+            )
+            if LIVE_VIEW_CAPABILITY not in self.capabilities:
+                self.capabilities.append(LIVE_VIEW_CAPABILITY)
+            logger.info("Live view available (VNC at %s:%s)", *self.live_view.address)
+        elif LIVE_VIEW_CAPABILITY in self.capabilities:
+            # Never claim live view without a screen to share
+            self.capabilities.remove(LIVE_VIEW_CAPABILITY)
 
         # These will be set after authentication
         self.agent_id: Optional[int] = None
@@ -87,6 +110,7 @@ class KeycaseAgent:
             execution_manager=self.execution_manager,
             state_tracker=self.state_tracker,
             get_execution_plan=self._get_execution_plan,
+            live_view=self.live_view,
         )
 
         # WebSocket client will be initialized after authentication
@@ -385,6 +409,8 @@ class KeycaseAgent:
         """Handle shutdown signals for graceful cleanup."""
         logger.info(f"Received shutdown signal ({signum}); cleaning up")
         self.state_tracker.request_shutdown()
+        if self.live_view:
+            self.live_view.stop_all()
         self.execution_manager.stop()
         self.auth_service.stop()
         if self.ws_client:

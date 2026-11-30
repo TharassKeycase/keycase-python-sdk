@@ -8,7 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Nothing yet
+- **Live view**: Keycase users can watch the agent's screen while a run
+  executes. When a VNC server is reachable on the agent's machine (for example
+  the quickstart's `docker/live-view` image), the agent reports the `live-view`
+  capability and, on request, streams the local VNC server to Keycase over its
+  own outbound connection; nothing is exposed on the agent's side. Settings:
+  `KEYCASE_LIVE_VIEW` (unset: offered when VNC is reachable at start-up; `1`:
+  expected, waits for VNC; `0`: off) and `KEYCASE_LIVE_VIEW_VNC` (default
+  `127.0.0.1:5900`). Requires a Keycase server with live view support.
 
 ## [0.2.0b3] - 2026-11-29
 
