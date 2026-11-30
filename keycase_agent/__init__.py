@@ -52,7 +52,7 @@ from .state_tracker import AgentStateTracker
 from .step_values import StepInfo, ValueResolver, report_value
 from .websocket_client import ConnectionState, WebSocketClient
 
-__version__ = "0.2.0b3"
+__version__ = "0.2.0b4"
 __author__ = "Keycase Team"
 
 __all__ = [
