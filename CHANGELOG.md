@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Nothing yet
+
+## [0.2.0b4] - 2026-11-30
+
+### Added
 - **Live view**: Keycase users can watch the agent's screen while a run
   executes. When a VNC server is reachable on the agent's machine (for example
   the quickstart's `docker/live-view` image), the agent reports the `live-view`
@@ -122,7 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter types (number, integer, boolean, object, array) are accepted but treated as strings
 - Full type validation planned for Phase 2 (see ROADMAP.md)
 
-[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b3...HEAD
+[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b4...HEAD
+[0.2.0b4]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b3...v0.2.0b4
 [0.2.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b2...v0.2.0b3
 [0.2.0b2]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b1...v0.2.0b2
 [0.2.0b1]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.1.0b3...v0.2.0b1
