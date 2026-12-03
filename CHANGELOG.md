@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet
 
+## [0.2.0b5] - 2026-12-03
+
+### Added
+- **Keyword check**: when signing in, the agent tells Keycase the names of the
+  keywords it implements (the `@keyword` registry, read at every sign-in, so
+  keywords added by hot reload count after the next reconnect). Keycase then
+  only gives the agent runs it can complete: an agent missing a keyword a run
+  needs is refused or skipped *before* the run starts, instead of failing at
+  that step after earlier steps already ran ("Function for … not found").
+  Nothing to configure. Requires a Keycase server with the keyword check; older
+  servers ignore the extra field.
+
 ## [0.2.0b4] - 2026-11-30
 
 ### Added
@@ -127,7 +139,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter types (number, integer, boolean, object, array) are accepted but treated as strings
 - Full type validation planned for Phase 2 (see ROADMAP.md)
 
-[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b4...HEAD
+[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b5...HEAD
+[0.2.0b5]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b4...v0.2.0b5
 [0.2.0b4]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b3...v0.2.0b4
 [0.2.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b2...v0.2.0b3
 [0.2.0b2]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b1...v0.2.0b2

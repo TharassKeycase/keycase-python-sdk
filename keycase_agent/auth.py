@@ -75,6 +75,14 @@ class AuthService:
         self._refresh_thread: Optional[threading.Thread] = None
         self._shutdown_event = threading.Event()
 
+    @staticmethod
+    def _registered_keywords() -> List[str]:
+        """Keyword names registered with @keyword, read at each sign-in (hot reload
+        may add keywords), so Keycase can check a run needs nothing else."""
+        from .decorators import keyword_registry
+
+        return sorted(keyword_registry.keywords.keys())
+
     def authenticate(self) -> AuthCredentials:
         """Authenticate with AgentToken and get credentials.
 
@@ -99,6 +107,7 @@ class AuthService:
                         version=self.version,
                         capabilities=self.capabilities,
                         tags=self.tags,
+                        keywords=self._registered_keywords(),
                     )
 
                     self._credentials = AuthCredentials(

@@ -31,6 +31,7 @@ def authenticate_agent(
     version: str = "1.0.0",
     capabilities: Optional[list] = None,
     tags: Optional[list] = None,
+    keywords: Optional[list] = None,
 ) -> AgentAuthResponse:
     """Authenticate agent with AgentToken and get access credentials.
 
@@ -41,6 +42,8 @@ def authenticate_agent(
         version: Agent version
         capabilities: List of capabilities the agent supports
         tags: List of labels for categorization
+        keywords: Names of the keywords this agent implements; Keycase checks a run
+            needs nothing else before giving it to this agent (None: not sent)
 
     Returns:
         AgentAuthResponse with credentials and connection info
@@ -64,6 +67,8 @@ def authenticate_agent(
         "capabilities": capabilities or [],
         "tags": tags or [],
     }
+    if keywords is not None:
+        payload["keywords"] = sorted(set(str(k) for k in keywords))
 
     response = None
     try:
