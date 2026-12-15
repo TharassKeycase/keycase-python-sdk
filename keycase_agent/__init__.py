@@ -45,6 +45,7 @@ from .exceptions import (
     KeywordDefinitionError,
     ParameterValidationError,
 )
+from .execution_context import should_stop, stoppable_sleep
 from .execution_manager import ExecutionManager
 from .loader import load_keywords
 from .models.execution_result import ExecutionResultData, FlowResult, StatusEnum
@@ -52,7 +53,7 @@ from .state_tracker import AgentStateTracker
 from .step_values import StepInfo, ValueResolver, report_value
 from .websocket_client import ConnectionState, WebSocketClient
 
-__version__ = "0.2.0b5"
+__version__ = "0.2.0b6"
 __author__ = "Keycase Team"
 
 __all__ = [
@@ -82,6 +83,9 @@ __all__ = [
     "ValueResolver",
     "StepInfo",
     "report_value",
+    # Stop
+    "should_stop",
+    "stoppable_sleep",
     # Parameter types
     "ParamType",
     "ParamDirection",

@@ -24,6 +24,7 @@ from .execution_context import (
     set_attachment_sink,
     set_context,
     set_step,
+    set_stop_event,
 )
 from .models.execute_plan import (
     Flow,
@@ -90,6 +91,8 @@ class ExecutionManager:
         self.execution_tracker_lock = threading.Lock()
         self.execution_thread: Optional[threading.Thread] = None
         self.stop_execution = threading.Event()
+        # The run being executed (as text), so a stop for another run is ignored
+        self.current_run_id: Optional[str] = None
         self.mode = mode
         self.local_results: Dict[str, Dict[str, Any]] = {}
         self.attachment_uploader = attachment_uploader
@@ -110,21 +113,32 @@ class ExecutionManager:
         project_id: Union[int, str],
         run_id: Union[int, str],
         execution_plan_json: str,
-    ) -> None:
+    ) -> bool:
         """Start execution of a plan in a background thread.
 
         Args:
             project_id: Project identifier
             run_id: Run identifier
             execution_plan_json: JSON string of the execution plan
+
+        Returns:
+            False (and nothing started) while the previous run is still finishing,
+            e.g. its current step after a stop.
         """
+        if self.is_running():
+            logger.warning(
+                f"Run {run_id} not started: run {self.current_run_id} is still finishing"
+            )
+            return False
         self.stop_execution.clear()
+        self.current_run_id = str(run_id)
         self.execution_thread = threading.Thread(
             target=self._process_plan,
             args=(project_id, run_id, execution_plan_json),
             name=f"ExecutionThread-{run_id}",
         )
         self.execution_thread.start()
+        return True
 
     def execute_local(
         self,
@@ -169,12 +183,31 @@ class ExecutionManager:
             "result": result,
         }
 
-    def stop(self) -> None:
-        """Stop the current execution."""
+    def stop(
+        self, run_id: Optional[Union[int, str]] = None, wait: bool = True
+    ) -> bool:
+        """Stop the current execution after its current step.
+
+        Args:
+            run_id: Only stop when this is the run in progress (None: whatever runs)
+            wait: Wait (up to 10 s) for the run to end. The websocket handler does
+                not wait: it must keep receiving messages; the run reports its result
+                and marks the agent available itself when it ends.
+
+        Returns:
+            False when run_id is not the run in progress (nothing stopped).
+        """
+        if run_id is not None and str(run_id) != self.current_run_id:
+            logger.warning(
+                f"Stop for run {run_id} ignored: the run in progress is "
+                f"{self.current_run_id}"
+            )
+            return False
         self.stop_execution.set()
-        if self.execution_thread and self.execution_thread.is_alive():
+        if wait and self.execution_thread and self.execution_thread.is_alive():
             logger.info("Waiting for execution thread to stop...")
             self.execution_thread.join(timeout=10)
+        return True
 
     def is_running(self) -> bool:
         """Check if execution is currently running."""
@@ -197,6 +230,7 @@ class ExecutionManager:
             f"Processing execution plan for run {run_id} in project {project_id}"
         )
         set_context(run_id, project_id)
+        set_stop_event(self.stop_execution)
         upload_queue = self._start_attachment_queue(project_id, run_id)
         local_store = self._start_local_attachments(run_id)
         result_data = ExecutionResultData(run_id)
@@ -258,9 +292,19 @@ class ExecutionManager:
                     )
                     break
 
-            # Handle aborted steps
+            # Flows that never started: one result each
             if self.stop_execution.is_set() or execution_aborted:
-                self._mark_aborted_steps(run_id, flows, executed_steps, result_data)
+                self._mark_aborted_steps(
+                    run_id,
+                    flows,
+                    executed_steps,
+                    result_data,
+                    reason=(
+                        "Not run: the run was stopped"
+                        if self.stop_execution.is_set()
+                        else "Not run: an earlier flow failed (abort on failure)"
+                    ),
+                )
 
             result_data.end_execution()
             with self.execution_tracker_lock:
@@ -295,6 +339,9 @@ class ExecutionManager:
             if upload_queue is not None:
                 upload_queue.close()
             clear_context()
+            set_stop_event(None)
+            self.current_run_id = None
+            # Only now is the agent free again (also after a stop)
             self.update_status_callback(False)
 
     def _execute_flow(
@@ -336,9 +383,13 @@ class ExecutionManager:
         # them are treated as sensitive too
         sensitive_outputs: Set[Tuple[int, int]] = set()
 
+        stopped_after: Optional[int] = None  # last step that ran before a stop
+        stopped = False
         for step in flow.steps:
             if self.stop_execution.is_set():
+                stopped = True
                 break
+            stopped_after = step.sequenceOrder
 
             # Monotonic clock: immune to system clock changes during the step
             started = time.monotonic()
@@ -563,7 +614,15 @@ class ExecutionManager:
                 outputs=values.get("outputs"),
             )
 
-        if not flow_failed:
+        if not flow_failed and stopped:
+            # Stopped partway: what ran is kept, the rest of the flow is NOT_RUN
+            flow_result.set_status(StatusEnum.ABORTED)
+            flow_result.set_message(
+                "Stopped before the first step"
+                if stopped_after is None
+                else f"Stopped after step {stopped_after}"
+            )
+        elif not flow_failed:
             flow_result.set_status(StatusEnum.PASSED)
 
         flow_result.completed_execution()
@@ -877,25 +936,35 @@ class ExecutionManager:
         flows: List[Flow],
         executed_steps: Set[Tuple[int, int]],
         result_data: ExecutionResultData,
+        reason: str = "Execution aborted",
     ) -> None:
-        """Mark unexecuted steps as aborted.
+        """Give each flow that never started one ABORTED result (its steps NOT_RUN).
+
+        Flows that already have a result (finished, or stopped partway) keep it.
 
         Args:
             run_id: Run identifier
             flows: List of flows
             executed_steps: Set of already executed steps
             result_data: Execution result data to update
+            reason: Message on the aborted flows
         """
+        reported = {f.id for f in result_data.flowResults}
         for flow in flows:
+            if flow.id in reported:
+                continue
+            if any((flow.id, step.instanceId) in executed_steps for step in flow.steps):
+                continue
+            flow_result = FlowResult(flow.id, flow.name)
+            flow_result.started_execution()
+            flow_result.set_status(StatusEnum.ABORTED)
+            flow_result.set_message(reason)
             for step in flow.steps:
-                if (flow.id, step.instanceId) not in executed_steps:
-                    flow_result = FlowResult(flow.id, flow.name)
-                    flow_result.set_status(StatusEnum.ABORTED)
-                    flow_result.set_message("Execution aborted")
-                    flow_result.started_execution()
-                    flow_result.completed_execution()
-                    result_data.add_flow_result(flow_result)
-                    self._record_flow_result(run_id, flow_result)
+                flow_result.add_step_result(step.sequenceOrder, StepStatus.NOT_RUN)
+            flow_result.completed_execution()
+            result_data.add_flow_result(flow_result)
+            self._record_flow_result(run_id, flow_result)
+            reported.add(flow.id)
 
     def _validate_parameters(
         self,

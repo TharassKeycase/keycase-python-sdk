@@ -255,39 +255,62 @@ class TestExecutionManager:
         assert flow_results[0]["status"] == "PASSED"
 
     def test_mark_aborted_steps(self):
-        """Test marking unexecuted steps as aborted."""
-        # Setup
+        """Flows that never started get one ABORTED result each; started ones are left."""
         run_id = 100
-        executed_steps = {(1, 1)}  # Only step 1 of flow 1 was executed
+        executed_steps = {(1, 1)}  # flow 1 started (its step 1 ran)
 
-        mock_step1 = Mock()
-        mock_step1.instanceId = 1
-        mock_step2 = Mock()
-        mock_step2.instanceId = 2
+        def flow(flow_id, name, orders):
+            mock_flow = Mock()
+            mock_flow.id = flow_id
+            mock_flow.name = name
+            mock_flow.steps = [Mock(instanceId=o, sequenceOrder=o) for o in orders]
+            return mock_flow
 
-        mock_flow = Mock()
-        mock_flow.id = 1
-        mock_flow.name = "test_flow"
-        mock_flow.steps = [mock_step1, mock_step2]
-
-        flows = [mock_flow]
+        flows = [flow(1, "started", [1, 2]), flow(2, "never ran", [1, 2, 3])]
         result_data = ExecutionResultData(run_id)
-
-        # Initialize tracker with string key
         self.manager.execution_tracker[str(run_id)] = {
             "startDateTime": "2024-01-01T00:00:00Z",
             "endDateTime": None,
-            "flowResults": []
+            "flowResults": [],
         }
 
-        # Execute
-        self.manager._mark_aborted_steps(run_id, flows, executed_steps, result_data)
+        self.manager._mark_aborted_steps(
+            run_id, flows, executed_steps, result_data, reason="Not run: the run was stopped"
+        )
 
-        # Verify
+        # one result for the flow that never ran, not one per step
         assert len(result_data.flowResults) == 1
-        aborted_result = result_data.flowResults[0]
-        assert aborted_result.status == StatusEnum.ABORTED
-        assert aborted_result.message == "Execution aborted"
+        aborted = result_data.flowResults[0]
+        assert aborted.id == 2
+        assert aborted.status == StatusEnum.ABORTED
+        assert aborted.message == "Not run: the run was stopped"
+        assert len(self.manager.execution_tracker[str(run_id)]["flowResults"]) == 1
+
+    def test_stop_ignores_another_run(self):
+        """A stop for a run that is not in progress changes nothing."""
+        self.manager.current_run_id = "7"
+        assert self.manager.stop(8, wait=False) is False
+        assert not self.manager.stop_execution.is_set()
+        assert self.manager.stop("7", wait=False) is True
+        assert self.manager.stop_execution.is_set()
+
+    def test_stop_without_wait_does_not_join(self):
+        """The websocket handler must not block on the run thread."""
+        mock_thread = Mock()
+        mock_thread.is_alive.return_value = True
+        self.manager.execution_thread = mock_thread
+        self.manager.stop(wait=False)
+        mock_thread.join.assert_not_called()
+
+    def test_start_refused_while_previous_run_finishing(self):
+        """A new run does not start (or clear the stop) while the old thread lives."""
+        mock_thread = Mock()
+        mock_thread.is_alive.return_value = True
+        self.manager.execution_thread = mock_thread
+        self.manager.stop_execution.set()
+        assert self.manager.start_execution(1, 101, "{}") is False
+        assert self.manager.execution_thread is mock_thread
+        assert self.manager.stop_execution.is_set()
 
     def test_start_execution_creates_thread(self):
         """Test start_execution creates and starts a thread."""

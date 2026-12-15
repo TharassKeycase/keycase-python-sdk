@@ -70,6 +70,44 @@ def get_context() -> dict:
     }
 
 
+# The stop signal of the run in progress (one run at a time per agent). Module-level,
+# not thread-local: threads a keyword starts can check it too.
+_stop_event: Optional[threading.Event] = None
+
+
+def set_stop_event(event: Optional[threading.Event]) -> None:
+    global _stop_event
+    _stop_event = event
+
+
+def should_stop() -> bool:
+    """True when someone pressed Stop on the run in progress.
+
+    The agent stops after the current step. A long-running keyword (polling, waiting
+    for a device, a big loop) can check this and return early, so the run stops
+    sooner::
+
+        for item in items:
+            if should_stop():
+                return
+            process(item)
+    """
+    return bool(_stop_event and _stop_event.is_set())
+
+
+def stoppable_sleep(seconds: float) -> bool:
+    """Sleep like time.sleep, but wake up right away when someone presses Stop.
+
+    Returns True when it was woken by Stop (the keyword can then return early).
+    """
+    if _stop_event is None:
+        import time
+
+        time.sleep(seconds)
+        return False
+    return _stop_event.wait(seconds)
+
+
 def clear_context() -> None:
     _context.run_id = None
     _context.project_id = None

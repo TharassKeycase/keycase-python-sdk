@@ -7,8 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0b6] - 2026-12-15
+
 ### Added
-- Nothing yet
+- **`should_stop()` and `stoppable_sleep(seconds)`** for keywords. Stop takes
+  effect after the current step; a long keyword (polling, waiting, big loops)
+  can check `should_stop()` and return early, and `stoppable_sleep` wakes up as
+  soon as someone presses Stop (it returns True then).
+
+### Fixed
+- **Stop is reliable.**
+  - A stop only applies to the run it names; a late stop for an earlier run no
+    longer stops the next one.
+  - The agent stays busy until the stopped run has really ended (its current
+    step finished and its result sent). Before, it said "available" at once, so
+    a new run could start while the old one was still going, and the old run
+    could even carry on after the new one started.
+  - The stop no longer blocks the connection for up to 10 seconds.
+  - Flows that never started get one "aborted" result each ("Not run: the run
+    was stopped"), instead of one result per step, which listed the same flow
+    several times. The flow that was running ends as aborted ("Stopped after
+    step N"): its steps that ran keep their result, the rest are "not run".
+- **Status requests are answered again.** Runs are tracked under the run id as
+  text, but a status request was looked up with the id as sent (a number), so
+  the agent never answered "Refresh" in the run overview, nor the server's check
+  whether a run is still going. It now looks the run up as text, whatever the
+  server sends. A finished run is also removed from the tracker by its text id.
 
 ## [0.2.0b5] - 2026-12-03
 
@@ -139,7 +163,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parameter types (number, integer, boolean, object, array) are accepted but treated as strings
 - Full type validation planned for Phase 2 (see ROADMAP.md)
 
-[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b5...HEAD
+[Unreleased]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b6...HEAD
+[0.2.0b6]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b5...v0.2.0b6
 [0.2.0b5]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b4...v0.2.0b5
 [0.2.0b4]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b3...v0.2.0b4
 [0.2.0b3]: https://github.com/TharassKeycase/keycase-python-sdk/compare/v0.2.0b2...v0.2.0b3
