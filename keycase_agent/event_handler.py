@@ -73,6 +73,17 @@ class EventHandler:
             )
             return
 
+        # A stopped run may still be finishing its current step
+        if self.execution_manager.is_running():
+            # (stays busy: the finishing run marks the agent available when it ends)
+            logger.info("Previous run still finishing. Rejecting execute request.")
+            busy_message(
+                WebSocketEventType.AGENT_EXECUTION_DENIED_NOTIFY,
+                run_id,
+                "Agent is busy",
+            )
+            return
+
         logger.info("Execution request accepted")
         accepted_execution(WebSocketEventType.AGENT_EXECUTION_ACCEPTED_NOTIFY, run_id)
         execution_plan_json = self.get_execution_plan(project_id, run_id)
@@ -81,8 +92,11 @@ class EventHandler:
     def _handle_stop_execution(self, payload):
         run_id = payload.get("runId")
         logger.info(f"Stop requested for run_id {run_id}")
-        self.execution_manager.stop()
-        self.state_tracker.set_busy(False)
+        # Only the run in progress, and without waiting: this thread must keep
+        # receiving messages. The run stops after its current step, sends its result,
+        # and marks the agent available itself.
+        if not self.execution_manager.stop(run_id, wait=False):
+            return
         send_event(
             WebSocketEventType.AGENT_EXECUTION_ABORTED_NOTIFY, {"runId": run_id}, True
         )
@@ -91,15 +105,17 @@ class EventHandler:
         run_id = payload.get("runId")
         recipient_id = payload.get("recipientId")
         tracker = self.execution_manager.execution_tracker
+        # Runs are tracked under the id as text; the server may send a number or text
+        key = str(run_id)
 
         with self.execution_manager.execution_tracker_lock:
-            if run_id in tracker:
+            if key in tracker:
                 status = {
                     "runId": run_id,
                     "recipientId": recipient_id,
-                    "startDateTime": tracker[run_id]["startDateTime"],
-                    "endDateTime": tracker[run_id]["endDateTime"],
-                    "flowResults": tracker[run_id]["flowResults"],
+                    "startDateTime": tracker[key]["startDateTime"],
+                    "endDateTime": tracker[key]["endDateTime"],
+                    "flowResults": tracker[key]["flowResults"],
                 }
                 logger.info(f"Sending execution status for run_id {run_id}")
                 send_event(

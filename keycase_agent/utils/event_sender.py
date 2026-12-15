@@ -87,7 +87,7 @@ def accepted_execution(event_type, run_id):
 
 def completed_execution(event_type, run_id, tracker):
     send_event(event_type, {"runId": run_id})
-    tracker.pop(run_id, None)
+    tracker.pop(str(run_id), None)  # runs are tracked under the id as text
 
 
 def progress_event(event_type, run_id, flow_result):
