@@ -183,9 +183,7 @@ class ExecutionManager:
             "result": result,
         }
 
-    def stop(
-        self, run_id: Optional[Union[int, str]] = None, wait: bool = True
-    ) -> bool:
+    def stop(self, run_id: Optional[Union[int, str]] = None, wait: bool = True) -> bool:
         """Stop the current execution after its current step.
 
         Args:
