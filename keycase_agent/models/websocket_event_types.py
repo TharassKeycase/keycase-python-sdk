@@ -16,6 +16,9 @@ class WebSocketEventType(Enum):
     # Live view: server asks the agent to start / stop streaming its screen
     AGENT_LIVE_VIEW_START = "agent_live_view_start"
     AGENT_LIVE_VIEW_STOP = "agent_live_view_stop"
+    # AI discovery started in the web app: run it / stop it
+    AGENT_DISCOVERY_START = "agent_discovery_start"
+    AGENT_DISCOVERY_STOP = "agent_discovery_stop"
 
     # From agent client to web client
     AGENT_EXECUTION_ACCEPTED_NOTIFY = "agent_execution_accepted_notify"

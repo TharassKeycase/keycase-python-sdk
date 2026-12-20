@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0b7] - 2026-12-20
+
+### Added
+- **AI app discovery** (beta). Install with `pip install "keycase-agent-sdk[discovery]"`
+  and `playwright install chromium`.
+  - The agent runs "Discover with AI" from the Keycase web app. It explores your app in
+    a real browser, waits while you choose keywords in Keycase, then writes and checks the
+    Python code. Keywords that work are added to the project.
+  - The agent reports a `discovery` capability when Playwright is installed. It adds
+    `write-generated`, and accepts generated code, only when you set
+    `KEYCASE_ALLOW_GENERATED_CODE=1` on a machine you trust it on.
+  - Generated code goes to `KEYCASE_DISCOVERY_DIR` (default `discovered/`), in one folder
+    per project, and is loaded again on every start. Files you edit are never overwritten.
+    When a new run replaces a file, the keywords it does not define again move to
+    `<area>_kept_<n>.py`.
+  - Keywords generated for a project are scoped to that project, so two projects can both
+    have a "Log In".
+  - Example data can use generated values such as `{{$uniqueId}}`, which get a fresh value
+    on every run.
+  - `keycase-discover` command line tool for a single discovery without the web app.
+  - Safe mode: the explorer never pays, sends, cancels or unsubscribes. It may log out once,
+    at the end. It may delete or archive only items it created itself ("Discovery Test …"),
+    and only when deleting is allowed. While generated code is checked, a guard in the
+    browser applies the same rules.
+
 ## [0.2.0b6] - 2026-12-15
 
 ### Added

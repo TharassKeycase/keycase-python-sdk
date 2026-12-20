@@ -260,6 +260,7 @@ def _agent(capabilities):
 
 
 def test_capability_reported_only_with_a_reachable_vnc(fake_vnc, monkeypatch):
+    monkeypatch.setattr("keycase_agent.agent.playwright_available", lambda: False)
     address, _ = fake_vnc
     monkeypatch.setenv("KEYCASE_LIVE_VIEW_VNC", f"{address[0]}:{address[1]}")
     monkeypatch.delenv("KEYCASE_LIVE_VIEW", raising=False)
@@ -275,6 +276,7 @@ def test_capability_reported_only_with_a_reachable_vnc(fake_vnc, monkeypatch):
 
 
 def test_capability_never_claimed_without_vnc(monkeypatch):
+    monkeypatch.setattr("keycase_agent.agent.playwright_available", lambda: False)
     free = socket.socket()
     free.bind(("127.0.0.1", 0))
     port = free.getsockname()[1]
@@ -284,3 +286,28 @@ def test_capability_never_claimed_without_vnc(monkeypatch):
     agent = _agent([LIVE_VIEW_CAPABILITY, "api"])  # configured by hand, but no screen
     assert agent.capabilities == ["api"]
     assert agent.live_view is None
+
+
+def test_discovery_capabilities_follow_playwright_and_the_owner(monkeypatch):
+    monkeypatch.delenv("KEYCASE_LIVE_VIEW", raising=False)
+    monkeypatch.setenv("KEYCASE_LIVE_VIEW_VNC", "127.0.0.1:1")
+    monkeypatch.setattr("keycase_agent.agent.playwright_available", lambda: True)
+    monkeypatch.setattr("keycase_agent.agent.agent_folders.load_all", lambda: [])
+    monkeypatch.delenv("KEYCASE_ALLOW_GENERATED_CODE", raising=False)
+    agent = _agent(["api", "write-generated"])  # claimed by hand: not without the owner's yes
+    assert agent.capabilities == ["api", "discovery"]
+    assert agent.discovery_runner is None
+
+    monkeypatch.setenv("KEYCASE_ALLOW_GENERATED_CODE", "1")
+    # the agent registers a value resolver and an after-run hook: keep them out of other tests
+    import keycase_agent.decorators as decorators
+    import keycase_agent.step_values as step_values
+
+    monkeypatch.setattr(step_values, "value_resolvers", list(step_values.value_resolvers))
+    monkeypatch.setattr(decorators, "after_run_hooks", list(decorators.after_run_hooks))
+    agent = _agent(["api"])
+    assert agent.capabilities == ["api", "discovery", "write-generated"]
+    assert agent.event_handler.discovery_runner is agent.discovery_runner is not None
+    from keycase_agent.discovery.verify import generated_values
+
+    assert generated_values in step_values.value_resolvers

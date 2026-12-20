@@ -9,13 +9,20 @@ logger = logging.getLogger(__name__)
 
 class EventHandler:
     def __init__(
-        self, execution_manager, state_tracker, get_execution_plan, live_view=None
+        self,
+        execution_manager,
+        state_tracker,
+        get_execution_plan,
+        live_view=None,
+        discovery_runner=None,
     ):
         self.execution_manager = execution_manager
         self.state_tracker = state_tracker
         self.get_execution_plan = get_execution_plan
         # LiveViewStreamer, or None when this agent has no screen to share
         self.live_view = live_view
+        # DiscoveryRunner, or None when this agent cannot run AI discoveries
+        self.discovery_runner = discovery_runner
 
     def handle(self, message):
         try:
@@ -45,6 +52,19 @@ class EventHandler:
             elif event_type == WebSocketEventType.AGENT_LIVE_VIEW_STOP.value:
                 if self.live_view is not None:
                     self.live_view.stop(payload.get("sessionId"))
+
+            elif event_type == WebSocketEventType.AGENT_DISCOVERY_START.value:
+                # never log the payload: it holds a token and the app's login
+                if self.discovery_runner is None:
+                    logger.warning(
+                        "AI discovery requested but not available on this agent"
+                    )
+                else:
+                    self.discovery_runner.start(payload)
+
+            elif event_type == WebSocketEventType.AGENT_DISCOVERY_STOP.value:
+                if self.discovery_runner is not None:
+                    self.discovery_runner.stop(payload)
 
             elif event_type == WebSocketEventType.AUTH_SUCCESS_RESPONSE.value:
                 logger.info("Authentication successful.")

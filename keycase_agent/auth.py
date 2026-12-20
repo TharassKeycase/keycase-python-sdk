@@ -81,7 +81,7 @@ class AuthService:
         may add keywords), so Keycase can check a run needs nothing else."""
         from .decorators import keyword_registry
 
-        return sorted(keyword_registry.keywords.keys())
+        return keyword_registry.all_names()
 
     def authenticate(self) -> AuthCredentials:
         """Authenticate with AgentToken and get credentials.

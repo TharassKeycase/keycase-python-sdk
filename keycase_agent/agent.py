@@ -10,6 +10,15 @@ from typing import Any, Dict, List, Optional
 
 from .attachments import AttachmentUploader
 from .auth import AuthService
+from .decorators import AfterRun
+from .discovery import agent_folders
+from .discovery import session as discovery_session
+from .discovery.agent_runner import (
+    DiscoveryRunner,
+    generated_code_allowed,
+    playwright_available,
+)
+from .discovery.verify import generated_values
 from .event_handler import EventHandler
 from .execution_manager import ExecutionManager
 from .live_view import (
@@ -21,6 +30,7 @@ from .live_view import (
 )
 from .models.websocket_event_types import WebSocketEventType
 from .state_tracker import AgentStateTracker
+from .step_values import ValueResolver
 from .utils.auth_helper import auth_request, auth_request_with_details
 from .utils.event_sender import configure_batching, send_event, status_update
 from .websocket_client import WebSocketClient
@@ -82,6 +92,37 @@ class KeycaseAgent:
             # Never claim live view without a screen to share
             self.capabilities.remove(LIVE_VIEW_CAPABILITY)
 
+        # AI discovery (docs: AI-APP-DISCOVERY.md, phase 2a): "discovery" when Playwright is
+        # installed, "write-generated" only when the owner allows code from Keycase
+        # (KEYCASE_ALLOW_GENERATED_CODE=1). Discovered keywords of earlier runs are loaded.
+        self.discovery_runner = None
+        for cap in ("discovery", "write-generated"):
+            if cap in self.capabilities:
+                self.capabilities.remove(cap)
+        if playwright_available():
+            self.capabilities.append("discovery")
+            if generated_code_allowed():
+                self.capabilities.append("write-generated")
+                self.discovery_runner = DiscoveryRunner(
+                    http_url=self.http_url,
+                    try_set_busy=lambda: self.state_tracker.try_set_busy(),
+                    set_busy=lambda busy: self._update_status(busy),
+                )
+                loaded = agent_folders.load_all()
+                if loaded:
+                    logger.info(
+                        "Discovered keywords loaded for project(s): %s",
+                        ", ".join(map(str, loaded)),
+                    )
+
+                # their example data holds {{$uniqueId}} etc.: fresh values on every run
+                ValueResolver(generated_values)
+
+                @AfterRun
+                def _close_discovered_browser() -> None:
+                    # each run of discovered keywords starts with a fresh browser
+                    discovery_session.close_session()
+
         # These will be set after authentication
         self.agent_id: Optional[int] = None
         self.ws_url: Optional[str] = None
@@ -111,6 +152,7 @@ class KeycaseAgent:
             state_tracker=self.state_tracker,
             get_execution_plan=self._get_execution_plan,
             live_view=self.live_view,
+            discovery_runner=self.discovery_runner,
         )
 
         # WebSocket client will be initialized after authentication
