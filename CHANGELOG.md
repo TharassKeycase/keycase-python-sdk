@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0b8] - 2026-12-21
+
+### Added
+- **Discovery sees anything a person can click.** Elements that react to a click without
+  being a link or button (a card, a menu entry, a home-made dropdown's box and its choices)
+  show up as `clickable`, and table rows that open something as `row (clickable)`. The
+  explorer uses them like a person would, and their recorded locators find them again.
+- **Searchable dropdowns** (Chosen, Select2, Selectize, Tom Select, bootstrap-select,
+  Choices, jQuery UI): the explorer uses the hidden `<select>` behind the widget
+  (`select_option(..., force=True)`) and leaves the widget's own parts out of the page view.
+  Generated keywords are told to do the same.
+- **Screenshot when stuck**: when the page did not change after the explorer's actions, or an
+  action failed, a screenshot of the page goes to Keycase with it, once per page.
+  `KEYCASE_DISCOVERY_SCREENSHOTS=0` turns this off.
+
+### Fixed
+- Fields in forms laid out in a table (label in one cell, field in the next) were left out of
+  the page view; they are now shown, named by the cell before them. Data tables are still
+  summarised.
+- Buttons made with `<input type="submit">` showed as an empty textbox; they now show as a
+  button with their text.
+- Recorded locators also work for fields whose name or id contains a colon (`form:org`).
+
 ## [0.2.0b7] - 2026-12-20
 
 ### Added

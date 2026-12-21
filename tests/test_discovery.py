@@ -773,3 +773,240 @@ def archive() -> dict:
     assert "_search" not in kept and "SEARCH" not in kept  # only Search used it
     assert "_read_count" not in kept and "COUNT" not in kept  # unused before, now tidied too
     assert "\n\n\n\n" not in kept
+
+
+def _serve(html):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(html.encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _open_browser(url):
+    from keycase_agent.discovery.browser import ExplorerBrowser
+
+    browser = ExplorerBrowser(url, {}, headless=True)
+    try:
+        browser.start()
+    except Exception as e:  # browsers not installed
+        pytest.skip(f"no browser: {e}")
+    return browser
+
+
+def _finds(page, code, ref_):
+    loc = eval(code, {"page": page})  # the recorded code, run as generated keywords would
+    return loc.count() == 1 and loc.get_attribute("data-kc-ref") == ref_
+
+
+# An older app: a form laid out in a table, a Chosen-style searchable dropdown (the real
+# <select> hidden, a widget next to it), a Select2-style one, and a data table with a header
+SEARCHABLE_PAGE = """<!doctype html><html><head><title>Organisation</title></head><body>
+<p>You work for more than one organisation.</p>
+<form id="form" onsubmit="event.preventDefault(); document.getElementById('msg').textContent =
+    'Chosen: ' + document.getElementById('form:org').value + ' / ' + document.getElementById('role').value">
+  <table>
+    <tr><td>Organisation</td>
+      <td><select id="form:org" name="form:org" style="display:none">
+            <option value="">Make a choice</option><option>North Clinic</option><option>South Clinic</option></select>
+          <div class="chosen-container"><a class="chosen-single"><span>Make a choice</span></a>
+            <div class="chosen-drop" style="position:absolute;left:-9999px"><input type="text" autocomplete="off">
+              <ul class="chosen-results"><li class="active-result">North Clinic</li></ul></div></div></td></tr>
+    <tr><td><label for="role">Role</label></td>
+      <td><select id="role" class="select2-hidden-accessible"
+                  style="border:0;clip:rect(0 0 0 0);height:1px;width:1px;overflow:hidden;position:absolute">
+            <option>Doctor</option><option>Nurse</option></select>
+          <span class="select2-container"><span role="combobox" aria-haspopup="listbox" tabindex="0">Doctor</span></span></td></tr>
+    <tr><td></td><td><input type="submit" value="Continue"></td></tr>
+  </table>
+</form>
+<p id="msg"></p>
+<table><thead><tr><th>Name</th><th>Pick</th></tr></thead>
+  <tbody><tr><td>North Region</td><td><input type="checkbox"></td></tr></tbody></table>
+</body></html>"""
+
+
+def test_searchable_dropdowns_and_forms_in_layout_tables():
+    pytest.importorskip("playwright")
+    from keycase_agent.discovery.browser import ENHANCED_SELECT_HOW
+
+    server = _serve(SEARCHABLE_PAGE)
+    browser = _open_browser(f"http://127.0.0.1:{server.server_port}/choose")
+    try:
+        view = browser.observe()["view"]
+        lines = view.splitlines()
+        # the hidden <select> is shown, named by the cell before it, with its options
+        org = next(line for line in lines if '"Organisation"' in line)
+        assert 'select "Organisation" value "Make a choice"' in org
+        assert "North Clinic" in org and "searchable dropdown" in org
+        assert any('select "Role"' in line and "searchable dropdown" in line for line in lines)
+        # the widgets' own parts are left out: no Select2 combobox, no Chosen search box
+        assert not any("combobox" in line or 'dropdown "' in line for line in lines)
+        assert not any('textbox ""' in line or "clickable" in line for line in lines)
+        # an <input type=submit> is a button; a data table is still summarised, its checkbox not
+        assert any('button "Continue" (submits form)' in line for line in lines)
+        assert "table (1 rows): Name | Pick" in view
+        assert not any("checkbox" in line for line in lines)
+
+        ref = lambda label: next(line.split("]")[0][1:] for line in lines if label in line)  # noqa: E731
+        page = browser.page
+
+        r = ref('"Organisation"')
+        ok, msg = browser.act(
+            {"name": "select", "input": {"ref": r, "label": "Organisation", "option": "North Clinic"}}
+        )
+        assert ok, msg
+        assert page.evaluate("document.getElementById('form:org').value") == "North Clinic"
+        assert browser.last_record["how"] == ENHANCED_SELECT_HOW
+        assert _finds(page, browser.last_record["locator"], r)
+
+        r = ref('"Role"')
+        ok, msg = browser.act({"name": "select", "input": {"ref": r, "label": "Role", "option": "Nurse"}})
+        assert ok, msg
+        assert browser.last_record["how"] == ENHANCED_SELECT_HOW
+        assert _finds(page, browser.last_record["locator"], r)
+
+        # every field gets a proven locator; the searchable ones say how to use them
+        browser.observe()
+        fields = {f["label"]: f for f in browser.form_fields()}
+        assert fields["Organisation"]["kind"] == "searchable"
+        assert fields["Organisation"]["how"] == ENHANCED_SELECT_HOW
+        for f in fields.values():
+            assert eval(f["locator"], {"page": page}).count() == 1
+
+        # the form submits with the chosen values
+        ok, _ = browser.act({"name": "submit", "input": {"ref": ref("Continue"), "label": "Continue", "withData": "false"}})
+        assert ok and "Chosen: North Clinic / Nurse" in browser.last_record["appeared"]
+    finally:
+        browser.close()
+        server.shutdown()
+
+
+# Elements that are neither links nor buttons but react to a click: a home-made dropdown (a box
+# with a hand cursor, its choices appear on click), a card with a click handler, rows that open
+# a detail, a large clickable wrapper (not one element), and a label (not clickable itself)
+CLICKABLE_PAGE = """<!doctype html><html><head><title>Clickables</title><style>
+  .box, .choice, .card, tbody tr { cursor: pointer }
+  #wrap { cursor: pointer; width: 100vw; height: 100vh }
+</style></head><body><div id="wrap">
+<div class="field"><span>Organisation</span>
+  <div class="box" onclick="document.getElementById('choices').style.display='block'">Make a choice</div>
+  <div id="choices" style="display:none">
+    <div class="choice" onclick="pick('North Clinic')">North Clinic</div>
+    <div class="choice" onclick="pick('South Clinic')">South Clinic</div></div></div>
+<div class="card" onclick="document.getElementById('msg').textContent='Card opened'"><b>Reports</b> <span>Monthly</span></div>
+<label style="cursor:pointer"><input type="checkbox"> Remember me</label>
+<table><thead><tr><th>Name</th><th>City</th></tr></thead>
+  <tbody><tr onclick="document.getElementById('msg').textContent='Opened Anna'"><td>Anna</td><td>Utrecht</td></tr>
+         <tr><td>Bram</td><td>Delft</td></tr></tbody></table>
+<p id="msg"></p></div>
+<script>function pick(v){ document.querySelector('.box').textContent = v;
+  document.getElementById('choices').style.display='none'; }</script>
+</body></html>"""
+
+
+def test_anything_a_person_can_click_is_shown_and_usable():
+    pytest.importorskip("playwright")
+    server = _serve(CLICKABLE_PAGE)
+    browser = _open_browser(f"http://127.0.0.1:{server.server_port}/home")
+    try:
+        lines = browser.observe()["view"].splitlines()
+        ref = lambda text: next(line.split("]")[0][1:] for line in lines if text in line)  # noqa: E731
+        page = browser.page
+        assert any('clickable "Make a choice"' in line for line in lines)
+        assert any('clickable "Reports Monthly"' in line for line in lines)
+        assert any("row (clickable): Anna | Utrecht" in line for line in lines)
+        # not the wrapper that fills the screen, not the parts of the card, not the label
+        assert not any("clickable" in line and ("Reports" in line) != ("Monthly" in line) for line in lines)
+        assert not any("Remember me" in line and "clickable" in line for line in lines)
+        assert sum("clickable" in line for line in lines) == 3
+
+        # a home-made dropdown, used like a person would: open it, then click the choice
+        r = ref('clickable "Make a choice"')
+        ok, msg = browser.act({"name": "click", "input": {"ref": r, "label": "Organisation"}})
+        assert ok, msg
+        assert _finds(page, browser.last_record["locator"], r)
+        lines = browser.observe()["view"].splitlines()
+        r = ref('clickable "South Clinic"')
+        ok, msg = browser.act({"name": "click", "input": {"ref": r, "label": "South Clinic"}})
+        assert ok, msg
+        assert page.inner_text(".box") == "South Clinic"
+
+        # a clickable row, found again by its first cell
+        lines = browser.observe()["view"].splitlines()
+        r = ref("row (clickable): Anna")
+        ok, msg = browser.act({"name": "click", "input": {"ref": r, "label": "Anna"}})
+        assert ok, msg
+        assert page.inner_text("#msg") == "Opened Anna"
+        assert "row" in browser.last_record["locator"] or "'tr'" in browser.last_record["locator"]
+        assert _finds(page, browser.last_record["locator"], r)
+
+        shot = browser.screenshot()
+        assert shot.startswith("/9j/")  # a JPEG, base64
+    finally:
+        browser.close()
+        server.shutdown()
+
+
+class _StuckBrowser:
+    """A page that does not change after the first action"""
+
+    def __init__(self):
+        self.views = ["login page", "home", "home", "home", "orders"]
+        self.shots = 0
+
+    def observe(self):
+        return {"url": "http://app/x", "title": "T", "view": self.views.pop(0)}
+
+    def form_fields(self):
+        return []
+
+    def act(self, action):
+        return True, "clicked"
+
+    last_record = None
+
+    def screenshot(self):
+        self.shots += 1
+        return "/9j/abc"
+
+
+class _Client:
+    def __init__(self, turns):
+        self.turns = turns
+        self.pages = []
+
+    def step(self, discovery_id, page, results, fields):
+        self.pages.append(page)
+        return self.turns.pop(0)
+
+
+def _act(n):
+    return {"actions": [{"id": f"a{n}", "name": "click", "input": {"ref": "e1"}}]}
+
+
+def test_a_screenshot_goes_along_only_when_the_page_did_not_change(monkeypatch, capsys):
+    from keycase_agent.discovery import cli
+
+    monkeypatch.delenv("KEYCASE_DISCOVERY_SCREENSHOTS", raising=False)
+    browser = _StuckBrowser()
+    client = _Client([_act(1), _act(2), _act(3), _act(4), {"done": True}])
+    cli.explore(client, 1, browser, {})
+    has = ["screenshot" in p for p in client.pages]
+    # login → home (changed), home → home (stuck: screenshot), again (same view: not again), orders
+    assert has == [False, False, True, False, False]
+    assert browser.shots == 1
+
+    monkeypatch.setenv("KEYCASE_DISCOVERY_SCREENSHOTS", "0")
+    browser = _StuckBrowser()
+    client = _Client([_act(1), _act(2), _act(3), _act(4), {"done": True}])
+    cli.explore(client, 1, browser, {})
+    assert not any("screenshot" in p for p in client.pages) and browser.shots == 0

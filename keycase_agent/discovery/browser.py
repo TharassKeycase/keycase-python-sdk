@@ -7,6 +7,7 @@ Login values are typed from the ``{{username}}`` / ``{{password}}`` placeholders
 never appear in what is sent back.
 """
 
+import base64
 import re
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlparse
@@ -37,6 +38,7 @@ OWNER_TEXT_JS = """
 IN_DIALOG_JS = "(el) => !!el.closest('[role=dialog], [role=alertdialog], dialog, .modal, .MuiDialog-root')"
 
 MAX_ELEMENTS = 400
+MAX_SCREENSHOT_BYTES = 400_000
 SETTLE_MS = 700
 
 # While generated keywords are checked, their code runs on the real app. This script (added to
@@ -91,9 +93,59 @@ VERIFY_GUARD_JS = r"""
 })();
 """
 
-# What a recorded locator is built from (see ExplorerBrowser._record_locator)
-ELEMENT_INFO_JS = r"""
+# Helpers shared by the page scripts below (put in their place by _with_helpers):
+# - searchable dropdowns of older apps (Chosen, Select2, Selectize, Tom Select, bootstrap-select,
+#   Choices, jQuery UI): the real <select> is hidden and a widget is shown next to it. The explorer
+#   uses the hidden <select> (select_option with force) and ignores the widget's own parts.
+# - layout tables: forms laid out in a table (label in one cell, field in the next). Unlike data
+#   tables they have no header cells; their fields are shown like any other field.
+PAGE_HELPERS_JS = r"""
+  const KC_WIDGETS = '.chosen-container, .chosen-drop, .select2-container, .select2-dropdown, .selectize-control, .selectize-dropdown, .ts-wrapper, .ts-dropdown, .bootstrap-select, .choices, .ui-selectmenu-button, .ui-selectmenu-menu';
+  const kcEnhanced = (el) => {
+    if (!el || el.tagName.toLowerCase() !== 'select') return false;
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (/(^|\s)(select2-hidden-accessible|chosen-select|selectized|tomselected|selectpicker|choices__input)(\s|$)/.test(cls)) return true;
+    const next = el.nextElementSibling;
+    if (next && next.matches(KC_WIDGETS)) return true;
+    return !!el.closest('.bootstrap-select, .choices');
+  };
+  const kcLayoutTable = (t) => !!t && (['presentation', 'none'].includes(t.getAttribute('role')) ||
+    (!t.querySelector('th') && !!t.querySelector('input:not([type=hidden]), select, textarea')));
+  // in a layout table: the text of the cell before the field's cell
+  const kcCellLabel = (el) => {
+    const td = el.closest('td');
+    if (!td || !kcLayoutTable(td.closest('table'))) return '';
+    const prev = td.previousElementSibling;
+    if (!prev || prev.querySelector('input, select, textarea, button')) return '';
+    return (prev.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  };
+"""
+
+
+def _with_helpers(script: str) -> str:
+    """A page script with PAGE_HELPERS_JS put in at its /*HELPERS*/ marker"""
+    return script.replace("/*HELPERS*/", PAGE_HELPERS_JS)
+
+
+IS_ENHANCED_SELECT_JS = _with_helpers("(el) => { /*HELPERS*/ return kcEnhanced(el); }")
+# After choosing in the hidden <select>: let the widget show the new value (when it is there)
+REFRESH_WIDGET_JS = r"""
 (el) => {
+  const $ = window.jQuery;
+  if ($) {
+    try { $(el).trigger('chosen:updated'); } catch (e) {}
+    try { $(el).trigger('change.select2'); } catch (e) {}
+    try { if ($.fn.selectpicker) $(el).selectpicker('refresh'); } catch (e) {}
+  }
+  try { if (el.tomselect) el.tomselect.sync(); } catch (e) {}
+  try { if (el.selectize) el.selectize.setValue(el.value, true); } catch (e) {}
+}
+"""
+
+# What a recorded locator is built from (see ExplorerBrowser._record_locator)
+ELEMENT_INFO_JS = _with_helpers(r"""
+(el) => {
+  /*HELPERS*/
   const clean = (t) => (t || '').replace(/\s+/g, ' ').trim();
   const dialog = el.closest('[role=dialog], [role=alertdialog], dialog');
   const scope = dialog || document.body;
@@ -113,10 +165,15 @@ ELEMENT_INFO_JS = r"""
       if (l && !l.contains(el)) label = clean(l.innerText);
     }
   }
+  const cell = kcCellLabel(el);
+  if (!label) label = cell;
   const tag = el.tagName.toLowerCase();
   return {
     tag,
     dropdown,
+    enhanced: kcEnhanced(el),
+    cell,
+    firstCell: tag === 'tr' && el.cells && el.cells[0] ? clean(el.cells[0].innerText).slice(0, 80) : '',
     inDialog: !!dialog,
     id: el.id || '',
     name: el.getAttribute('name') || '',
@@ -128,11 +185,12 @@ ELEMENT_INFO_JS = r"""
     index: [...scope.querySelectorAll(tag)].indexOf(el),
   };
 }
-"""
+""")
 
 # The tagged fields of visible forms and dialogs (after OBSERVE_JS ran): their refs and labels
-FORM_FIELDS_JS = r"""
+FORM_FIELDS_JS = _with_helpers(r"""
 (max) => {
+  /*HELPERS*/
   const clean = (t) => (t || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   const out = [];
   document.querySelectorAll('[data-kc-ref]').forEach((el) => {
@@ -152,18 +210,23 @@ FORM_FIELDS_JS = r"""
     for (let i = 0, b = el.parentElement; !label && i < 3 && b && b.querySelectorAll('input, select, textarea').length === 1; i += 1, b = b.parentElement) {
       const l = b.querySelector('label'); if (l && !l.contains(el)) label = l.innerText;
     }
-    label = clean(label || el.getAttribute('placeholder') || el.getAttribute('name') || '');
+    label = clean(label || kcCellLabel(el) || el.getAttribute('placeholder') || el.getAttribute('name') || '');
     const same = dropdown ? '[role=combobox]:not(input), [aria-haspopup=listbox]:not(input)' : tag;
-    out.push({ ref: el.getAttribute('data-kc-ref'), label, kind: dropdown ? 'dropdown' : tag === 'select' ? 'select' : type || tag,
+    const kind = dropdown ? 'dropdown' : tag === 'select' ? (kcEnhanced(el) ? 'searchable' : 'select') : type || tag;
+    out.push({ ref: el.getAttribute('data-kc-ref'), label, kind,
                index: [...box.querySelectorAll(same)].indexOf(el) });
   });
   return out;
 }
-"""
+""")
 MAX_FORM_FIELDS = 40
 REAL_SELECT_HOW = "a real <select>: .select_option(label=...)"
 CUSTOM_DROPDOWN_HOW = (
     "a custom dropdown: .click() it, then page.get_by_role('option', name=...).click()"
+)
+ENHANCED_SELECT_HOW = (
+    "a hidden <select> behind a searchable dropdown (Chosen, Select2 and the like): "
+    ".select_option(label=..., force=True) on it; never click the widget"
 )
 
 # Visible text lines of the page: what is new after a submit are its messages
@@ -173,8 +236,9 @@ TEXT_LINES_JS = r"""
 MAX_APPEARED = 8
 
 # Runs in the page: tags usable elements and renders the page as lines of text
-OBSERVE_JS = r"""
+OBSERVE_JS = _with_helpers(r"""
 (maxElements) => {
+  /*HELPERS*/
   document.querySelectorAll('[data-kc-ref]').forEach(e => e.removeAttribute('data-kc-ref'));
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -197,6 +261,8 @@ OBSERVE_JS = r"""
       const l = box.querySelector('label');
       if (l && !l.contains(el)) return { text: clean(l.innerText), linked: false };
     }
+    const cell = kcCellLabel(el);
+    if (cell) return { text: clean(cell), linked: false };
     return { text: clean(el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || ''), linked: true };
   };
   const labelOf = (el) => labelInfo(el).text;
@@ -210,6 +276,20 @@ OBSERVE_JS = r"""
   let n = 0;
   const ref = (el) => { n += 1; el.setAttribute('data-kc-ref', 'e' + n); return 'e' + n; };
   const interactive = 'a[href], button, input, select, textarea, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=combobox], [role=option]';
+  // Anything else a person can click: a click handler, keyboard focus or a hand cursor (custom
+  // dropdowns, cards, rows, menu items of any library). The outermost such element counts, not
+  // each part inside it, and never one with a link or button inside (that one is used instead).
+  const screen = window.innerWidth * window.innerHeight;
+  const tooBig = (e) => { const r = e.getBoundingClientRect(); return r.width * r.height > screen * 0.4; };
+  const pointer = (e) => !!e && e.nodeType === 1 && getComputedStyle(e).cursor === 'pointer';
+  const clickable = (e) => {
+    if (tooBig(e)) return false;
+    const marked = e.hasAttribute('onclick') || (e.hasAttribute('tabindex') && e.tabIndex >= 0);
+    // a hand cursor of its own (the cursor is inherited: a parent with one sets it for all inside)
+    if (!marked && !(pointer(e) && !pointer(e.parentElement))) return false;
+    return !e.querySelector(interactive);
+  };
+  const clickName = (e) => clean(e.innerText || e.getAttribute('aria-label') || e.getAttribute('title') || '');
   const seenText = new Set();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
   let el = walker.currentNode;
@@ -217,15 +297,21 @@ OBSERVE_JS = r"""
     if (n >= maxElements) { lines.push('[… more elements not shown]'); break; }
     const tag = el.tagName.toLowerCase();
     if (['script', 'style', 'noscript', 'svg'].includes(tag)) continue;
-    if (!visible(el)) continue;
+    const enhanced = tag === 'select' && kcEnhanced(el);
+    if (!enhanced && !visible(el)) continue;
     const role = el.getAttribute('role');
     if (/^h[1-4]$/.test(tag)) { lines.push('#'.repeat(+tag[1]) + ' ' + clean(el.innerText)); continue; }
     if (role === 'dialog' || tag === 'dialog') { lines.push('--- dialog: ' + clean(el.getAttribute('aria-label') || el.querySelector('h1,h2,h3,[class*=title]')?.innerText || '') + ' ---'); continue; }
-    if (tag === 'table') {
+    if (tag === 'table' && !kcLayoutTable(el)) {
       const heads = [...el.querySelectorAll('thead th, tr:first-child th')].map(th => clean(th.innerText));
       const rows = [...el.querySelectorAll('tbody tr')];
       lines.push(`table (${rows.length} rows): ${heads.join(' | ')}`);
-      rows.slice(0, 3).forEach(tr => lines.push('  row: ' + [...tr.querySelectorAll('td')].map(td => clean(td.innerText)).join(' | ')));
+      rows.slice(0, 3).forEach(tr => {
+        const cells = [...tr.querySelectorAll('td')].map(td => clean(td.innerText)).join(' | ');
+        // a row that opens something when clicked
+        const opens = clickable(tr) || (tr.cells[0] && clickable(tr.cells[0]));
+        lines.push(opens ? `[${ref(tr)}] row (clickable): ${cells}` : '  row: ' + cells);
+      });
       continue;
     }
     const cls = (el.className && typeof el.className === 'string') ? el.className : '';
@@ -233,12 +319,26 @@ OBSERVE_JS = r"""
       const t = clean(el.innerText);
       if (t && !seenText.has(t) && !el.querySelector(interactive)) { seenText.add(t); lines.push('message: ' + t); }
     }
-    if (!el.matches(interactive)) continue;
-    if (el.closest('table') && tag !== 'a' && tag !== 'button' && !role) continue;
+    const generic = !el.matches(interactive) && !el.closest('label') &&
+      !['tr', 'td', 'th', 'tbody', 'thead', 'option', 'label', 'form'].includes(tag) && clickable(el);
+    if (!el.matches(interactive) && !generic) continue;
+    if (el.closest('table') && !kcLayoutTable(el.closest('table')) && tag !== 'a' && tag !== 'button' && !role) continue;
+    if (!enhanced && el.closest(KC_WIDGETS)) continue;  // the parts of a searchable dropdown's widget
+    if (generic) {
+      const name = clickName(el);
+      if (name) lines.push(`[${ref(el)}] clickable "${name}"`);
+      continue;
+    }
     const id = ref(el);
     if (tag === 'input' || tag === 'textarea') {
       const type = (el.getAttribute('type') || (tag === 'textarea' ? 'textarea' : 'text')).toLowerCase();
       if (type === 'hidden') continue;
+      if (['submit', 'button', 'reset', 'image'].includes(type)) {
+        // a button made with <input> (older apps): its text is its value
+        const name = clean(el.value || el.getAttribute('alt') || labelOf(el));
+        lines.push(`[${id}] button "${name}"${type === 'submit' && el.closest('form') ? ' (submits form)' : ''}${el.disabled ? ' (disabled)' : ''}`);
+        continue;
+      }
       const flags = unlinked(el);
       if (el.required || el.getAttribute('aria-required') === 'true') flags.push('required');
       if (el.getAttribute('aria-invalid') === 'true') flags.push('invalid');
@@ -250,7 +350,13 @@ OBSERVE_JS = r"""
       const opts = [...el.options].map(o => clean(o.text)).slice(0, 15);
       const flags = unlinked(el);
       if (el.required) flags.push('required');
-      lines.push(`[${id}] select "${labelOf(el)}" options: ${opts.join(' / ')}${flags.length ? ' (' + flags.join(', ') + ')' : ''}`);
+      if (enhanced) {
+        const chosen = el.selectedIndex >= 0 ? clean(el.options[el.selectedIndex].text) : '';
+        flags.push('searchable dropdown: use select with the option text');
+        lines.push(`[${id}] select "${labelOf(el)}" value "${chosen}" options: ${opts.join(' / ')}${el.options.length > 15 ? ' / …' : ''} (${flags.join(', ')})`);
+      } else {
+        lines.push(`[${id}] select "${labelOf(el)}" options: ${opts.join(' / ')}${flags.length ? ' (' + flags.join(', ') + ')' : ''}`);
+      }
     } else if (tag !== 'a' && (role === 'combobox' || el.getAttribute('aria-haspopup') === 'listbox')) {
       // a custom dropdown: its text is the chosen value, not its name
       const flags = unlinked(el);
@@ -270,7 +376,7 @@ OBSERVE_JS = r"""
   }
   return lines.join('\n');
 }
-"""
+""")
 
 
 class ExplorerBrowser:
@@ -336,6 +442,20 @@ class ExplorerBrowser:
                 view = f"(the page could not be read: {e})"
         return {"url": self.page.url, "title": self.page.title(), "view": view}
 
+    def screenshot(self) -> str:
+        """The visible part of the page as a base64 JPEG ("" when it cannot be taken). Sent only
+        when the text view seems not to be enough: the page did not change after an action.
+        """
+        try:
+            data = self.page.screenshot(type="jpeg", quality=55)
+            if len(data) > MAX_SCREENSHOT_BYTES:
+                data = self.page.screenshot(type="jpeg", quality=30)
+        except Exception:
+            return ""
+        if len(data) > MAX_SCREENSHOT_BYTES:
+            return ""
+        return base64.b64encode(data).decode("ascii")
+
     def form_fields(self) -> List[Dict[str, str]]:
         """A proven locator for every field of the forms and dialogs on screen (call after observe(),
         which tags the elements). Fields the explorer never fills get one too, so the code writer
@@ -360,9 +480,11 @@ class ExplorerBrowser:
                     "kind": f.get("kind", ""),
                     "locator": locator,
                 }
-                how = {"dropdown": CUSTOM_DROPDOWN_HOW, "select": REAL_SELECT_HOW}.get(
-                    field["kind"]
-                )
+                how = {
+                    "dropdown": CUSTOM_DROPDOWN_HOW,
+                    "select": REAL_SELECT_HOW,
+                    "searchable": ENHANCED_SELECT_HOW,
+                }.get(field["kind"])
                 if how:
                     field["how"] = how
                 out.append(field)
@@ -439,7 +561,12 @@ class ExplorerBrowser:
             if name == "select":
                 option = inp.get("option", "")
                 tag = el.evaluate("e => e.tagName.toLowerCase()")
-                if tag == "select":
+                if tag == "select" and el.evaluate(IS_ENHANCED_SELECT_JS):
+                    # hidden behind a searchable widget: choose in the <select> itself
+                    el.select_option(label=option, force=True)
+                    el.evaluate(REFRESH_WIDGET_JS)
+                    record["how"] = ENHANCED_SELECT_HOW
+                elif tag == "select":
                     el.select_option(label=option)
                     record["how"] = REAL_SELECT_HOW
                 else:  # custom dropdowns (MUI and the like): open, then pick the option
@@ -508,12 +635,19 @@ class ExplorerBrowser:
             candidates.append(("get_by_test_id", (info["testid"],), {}))
         if tag in ("button", "a") and info.get("text"):
             candidates.append(("get_by_text", (info["text"],), {"exact": True}))
-        if info.get("name") and re.fullmatch(r"[\w.\-\[\]]{1,60}", info["name"]):
+        elif tag == "tr" and info.get("firstCell"):
+            candidates.append(("locator", ("tr",), {"has_text": info["firstCell"]}))
+        elif tag not in ("input", "select", "textarea") and info.get("text"):
+            # a clickable element that is not a link or button (a card, a dropdown's box or choice)
+            candidates.append(("get_by_text", (info["text"],), {"exact": True}))
+        if info.get("name") and re.fullmatch(r"[\w.:\-\[\]]{1,80}", info["name"]):
             candidates.append(("locator", (f'{tag}[name="{info["name"]}"]',), {}))
         if info.get("id") and re.fullmatch(r"[A-Za-z][A-Za-z_-]{1,40}", info["id"]):
             candidates.append(
                 ("locator", (f"#{info['id']}",), {})
             )  # ids with digits are often generated per page load
+        elif info.get("id") and re.fullmatch(r"[A-Za-z][A-Za-z_:.-]{1,60}", info["id"]):
+            candidates.append(("locator", (f'[id="{info["id"]}"]',), {}))  # "form:zorg"
         literal = _xpath_literal(info.get("label", ""))
         if literal and tag in ("input", "select", "textarea", "button"):
             # a label that is not linked to its field: the first such field after it
@@ -526,10 +660,38 @@ class ExplorerBrowser:
                     {},
                 )
             )
+        cell = _xpath_literal(info.get("cell", ""))
+        if cell and tag in ("input", "select", "textarea"):
+            # a layout table: the label is the text of the cell before the field's cell
+            candidates.append(
+                (
+                    "locator",
+                    (f"xpath=.//td[normalize-space(.)={cell}]/following::{tag}[1]",),
+                    {},
+                )
+            )
         for step in candidates:
             if self._finds_only(scope + [step], ref):
                 return _render_locator(scope + [step])
         index = info.get("index", -1)
+        if (
+            not role
+            and tag in ("input", "select", "textarea")
+            and isinstance(index, int)
+            and index >= 0
+        ):
+            # no role (a hidden <select>): its place among the same fields
+            chain = scope + [("locator", (tag,), {})]
+            try:
+                if (
+                    _build_locator(self.page, chain)
+                    .nth(index)
+                    .get_attribute("data-kc-ref")
+                    == ref
+                ):
+                    return _render_locator(chain) + f".nth({index})"
+            except Exception:
+                pass
         if role and isinstance(index, int) and index >= 0:
             for step in (("get_by_role", (role,), {}),):
                 chain = scope + [step]

@@ -131,6 +131,12 @@ def cost_line(view: Dict[str, Any]) -> str:
     return f"{u.get('model') or 'model'} · {u.get('inputTokens', 0):,} input + {u.get('cacheReadTokens', 0):,} cached + {u.get('outputTokens', 0):,} output tokens{money}"
 
 
+def screenshots_allowed() -> bool:
+    """KEYCASE_DISCOVERY_SCREENSHOTS=0 keeps screenshots of the app from being sent"""
+    value = os.environ.get("KEYCASE_DISCOVERY_SCREENSHOTS", "1").strip().lower()
+    return value not in ("0", "false", "no", "off")
+
+
 def explore(
     client: DiscoveryClient,
     discovery_id: int,
@@ -140,9 +146,24 @@ def explore(
     say("Exploring…")
     results: List[Dict[str, Any]] = []
     empty_turns = 0
+    # A screenshot goes along when the text view seems not to be enough: the explorer acted
+    # and the page did not change, or an action failed. Once per page view.
+    screenshots = screenshots_allowed()
+    view_before: Optional[str] = None
+    shown: set = set()
     while True:
         page = browser.observe()
+        stuck = bool(results) and (
+            page["view"] == view_before or any(not r["ok"] for r in results)
+        )
+        view_before = page["view"]
         page = {k: mask_secrets(v, secrets) for k, v in page.items()}
+        if screenshots and stuck and hash(view_before) not in shown:
+            shot = browser.screenshot()
+            if shot:
+                page["screenshot"] = shot
+                shown.add(hash(view_before))
+                say("  (sent a screenshot: the page did not change as expected)")
         fields = [
             {k: mask_secrets(v, secrets) for k, v in f.items()}
             for f in browser.form_fields()
